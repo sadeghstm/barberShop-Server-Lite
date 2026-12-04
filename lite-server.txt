@@ -1,0 +1,3639 @@
+﻿=== .env.example ===
+NODE_ENV=development
+PORT=3000
+
+MONGO_URI=mongodb://127.0.0.1:27017/barbershop
+REDIS_URL=redis://127.0.0.1:6379
+
+LOG_LEVEL=debug
+
+TRUST_PROXY=0
+
+BODY_LIMIT=100kb
+SHUTDOWN_TIMEOUT_MS=10000
+
+CORS_ORIGIN=http://localhost:5173
+
+SESSION_TTL_DAYS=7
+
+DEV_OTP_CODE=12345
+
+SMS_ENABLED=false
+KAVENEGAR_API_KEY=
+SMS_SENDER=
+
+COOKIE_SAMESITE=lax
+
+
+=== .mocharc.js ===
+'use strict';
+
+module.exports = {
+  timeout: 10000,
+  exit: true,
+};
+
+
+=== package.json ===
+{
+  "name": "barbershop-server-lite",
+  "version": "0.1.0",
+  "private": true,
+  "description": " API Ø³Ø§Ù…Ø§Ù†Ù‡ Ù†ÙˆØ¨Øªâ€ŒØ¯Ù‡ÛŒ Ø¢Ø±Ø§ÛŒØ´Ú¯Ø§Ù‡",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=20.12"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "create-superadmin": "node scripts/createSuperAdmin.js",
+    "seed-services": "node scripts/seedServices.js",
+    "test": "node scripts/test.js"
+  },
+  "dependencies": {
+    "cookie-parser": "^1.4.7",
+    "cors": "^2.8.6",
+    "dotenv": "^17.2.0",
+    "express": "^5.1.0",
+    "ioredis": "^5.4.1",
+    "kavenegar": "^1.1.4",
+    "mongoose": "^8.9.0"
+  },
+  "devDependencies": {
+    "mocha": "^11.7.0",
+    "supertest": "^7.1.0"
+  }
+}
+
+
+=== scripts\createSuperAdmin.js ===
+'use strict';
+
+const { connectMongo, disconnectMongo } = require('../src/db/mongo');
+const User = require('../src/models/User');
+const auditService = require('../src/services/audit');
+const { normalizeMobile } = require('../src/helpers/mobile');
+const { ROLES, SYSTEM_ACTOR } = require('../src/constants/roles');
+
+async function main() {
+  const mobile = normalizeMobile(process.argv[2]);
+  if (!mobile) throw new Error('Ø´Ù…Ø§Ø±Ù‡ Ù…ÙˆØ¨Ø§ÛŒÙ„ Ù…Ø¹ØªØ¨Ø± Ø¨Ø¯Ù‡ÛŒØ¯: npm run create-superadmin -- 09121234567');
+
+  await connectMongo();
+  const before = await User.findOne({ mobile });
+  const user = before
+    ? await User.findOneAndUpdate({ mobile }, { $addToSet: { roles: ROLES.SUPER_ADMIN } }, { new: true })
+    : await User.create({ mobile, roles: [ROLES.SUPER_ADMIN, ROLES.CUSTOMER] });
+
+  await auditService.record({
+    actor: { role: SYSTEM_ACTOR },
+    action: 'user.grantSuperAdmin',
+    entityType: 'users',
+    entityId: user._id,
+    before,
+    after: user,
+  });
+  console.log(`Ø³ÙˆÙ¾Ø± Ø§Ø¯Ù…ÛŒÙ† Ø¢Ù…Ø§Ø¯Ù‡ Ø§Ø³Øª: ${mobile}`);
+}
+
+main()
+  .catch((err) => {
+    console.error(err.message);
+    process.exitCode = 1;
+  })
+  .finally(disconnectMongo);
+
+
+=== scripts\seedServices.js ===
+'use strict';
+
+const { connectMongo, disconnectMongo } = require('../src/db/mongo');
+const Service = require('../src/models/Service');
+
+const DEFAULTS = ['Ø§ØµÙ„Ø§Ø­ Ø³Ø±', 'Ø§ØµÙ„Ø§Ø­ Ø±ÛŒØ´', 'Ø§ØµÙ„Ø§Ø­ Ø³Ø± Ùˆ Ø±ÛŒØ´', 'Ø±Ù†Ú¯ Ù…Ùˆ', 'Ú©ÙˆØªØ§Ù‡ÛŒ Ø¨Ø§ Ù…Ø§Ø´ÛŒÙ†'];
+
+async function main() {
+  await connectMongo();
+  for (const title of DEFAULTS) {
+    await Service.updateOne({ title }, { $setOnInsert: { title } }, { upsert: true });
+  }
+  console.log(`${DEFAULTS.length} Ø®Ø¯Ù…Øª Ù¾Ø§ÛŒÙ‡ Ø¢Ù…Ø§Ø¯Ù‡ Ø§Ø³Øª`);
+}
+
+main()
+  .catch((err) => {
+    console.error(err.message);
+    process.exitCode = 1;
+  })
+  .finally(disconnectMongo);
+
+
+=== scripts\test.js ===
+'use strict';
+
+const { spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const KINDS = ['unit', 'component'];
+const root = path.resolve(__dirname, '..');
+
+const argv = process.argv.slice(2).filter((arg) => arg !== '--');
+const [first, ...rest] = argv;
+const kinds = KINDS.includes(first) ? [first] : KINDS;
+const mochaArgs = KINDS.includes(first) ? rest : argv;
+
+if (first && !first.startsWith('-') && !KINDS.includes(first)) {
+  console.error(`Ø¯Ø³ØªÙ‡ Ù†Ø§Ù…Ø¹ØªØ¨Ø±: ${first}\nØ¯Ø³ØªÙ‡â€ŒÙ‡Ø§ÛŒ Ù…Ø¬Ø§Ø²: ${KINDS.join(' | ')}`);
+  process.exit(1);
+}
+
+const mochaBin = require.resolve('mocha/bin/mocha.js');
+let failed = false;
+
+for (const kind of kinds) {
+  console.log(`\n===== ${kind} =====`);
+  const args = [mochaBin, '--spec', `test/${kind}/**/*.test.js`];
+  const setup = path.join('test', 'setup', `${kind}.js`);
+  if (fs.existsSync(path.join(root, setup))) args.push('--require', setup);
+
+  const result = spawnSync(process.execPath, [...args, ...mochaArgs], {
+    cwd: root,
+    stdio: 'inherit',
+    env: { ...process.env, NODE_ENV: 'test' },
+  });
+  if (result.status !== 0) failed = true;
+}
+
+process.exit(failed ? 1 : 0);
+
+
+=== src\app.js ===
+'use strict';
+
+const express = require('express');
+const cors = require('cors');
+const cookieParser = require('cookie-parser');
+const { config } = require('./config');
+const { requestContext } = require('./middlewares/requestContext');
+const requestLogger = require('./middlewares/requestLogger');
+const attachAudit = require('./middlewares/audit');
+const { notFoundHandler, errorHandler } = require('./middlewares/errorHandler');
+const routes = require('./routes');
+
+const app = express();
+
+app.disable('x-powered-by');
+app.set('trust proxy', config.trustProxy);
+
+app.use(requestContext);
+app.use(requestLogger);
+app.use(cors({ origin: config.corsOrigin, credentials: true }));
+app.use(cookieParser());
+app.use(express.json({ limit: config.bodyLimit }));
+app.use(attachAudit);
+
+app.use(routes);
+
+app.use(notFoundHandler);
+app.use(errorHandler);
+
+module.exports = app;
+
+
+=== src\config.js ===
+'use strict';
+
+const path = require('node:path');
+const dotenv = require('dotenv');
+
+const NODE_ENVS = ['development', 'test', 'production'];
+const LOG_LEVELS = ['debug', 'info', 'warn', 'error', 'silent'];
+
+const DEV_DEFAULTS = {
+  MONGO_URI: 'mongodb://127.0.0.1:27017/barbershop',
+  REDIS_URL: 'redis://127.0.0.1:6379',
+};
+
+function loadConfig(env = process.env) {
+  const errors = [];
+
+  const nodeEnv = env.NODE_ENV || 'development';
+  if (!NODE_ENVS.includes(nodeEnv)) {
+    errors.push(`NODE_ENV must be one of: ${NODE_ENVS.join(', ')}`);
+  }
+  const isProd = nodeEnv === 'production';
+  const isTest = nodeEnv === 'test';
+
+  const int = (name, fallback, { min = 0, max = Number.MAX_SAFE_INTEGER } = {}) => {
+    const raw = env[name];
+    if (raw === undefined || raw === '') return fallback;
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < min || n > max) {
+      errors.push(`${name} must be an integer between ${min} and ${max}`);
+      return fallback;
+    }
+    return n;
+  };
+
+  const connectionString = (name) => {
+    const raw = env[name];
+    if (raw) return raw;
+    if (isProd) {
+      errors.push(`${name} is required in production`);
+      return undefined;
+    }
+    return DEV_DEFAULTS[name];
+  };
+
+  const logLevel = env.LOG_LEVEL || (isTest ? 'silent' : isProd ? 'info' : 'debug');
+  if (!LOG_LEVELS.includes(logLevel)) {
+    errors.push(`LOG_LEVEL must be one of: ${LOG_LEVELS.join(', ')}`);
+  }
+
+  const smsEnabled = isProd || (!isTest && env.SMS_ENABLED === 'true');
+  if (smsEnabled && !env.KAVENEGAR_API_KEY) errors.push('KAVENEGAR_API_KEY is required when SMS is enabled');
+  if (smsEnabled && !env.SMS_SENDER) errors.push('SMS_SENDER is required when SMS is enabled');
+
+  const cookieSameSite = env.COOKIE_SAMESITE || 'lax';
+  if (!['lax', 'strict', 'none'].includes(cookieSameSite)) errors.push('COOKIE_SAMESITE must be one of: lax, strict, none');
+  if (cookieSameSite === 'none' && !isProd) errors.push('COOKIE_SAMESITE=none ÙÙ‚Ø· Ø¯Ø± production (HTTPS) Ù…Ø¹Ù†ÛŒ Ø¯Ø§Ø±Ø¯');
+
+  const config = {
+    env: nodeEnv,
+    isProd,
+    isTest,
+    port: int('PORT', 3000, { min: 0, max: 65535 }),
+    mongoUri: connectionString('MONGO_URI'),
+    redisUrl: connectionString('REDIS_URL'),
+    logLevel,
+    bodyLimit: env.BODY_LIMIT || '100kb',
+    trustProxy: int('TRUST_PROXY', 0, { max: 10 }),
+    shutdownTimeoutMs: int('SHUTDOWN_TIMEOUT_MS', 10000, { min: 1000 }),
+    corsOrigin: env.CORS_ORIGIN || 'http://localhost:5173',
+    sessionTtlDays: int('SESSION_TTL_DAYS', 7, { min: 1, max: 90 }),
+    cookieSameSite,
+    devOtpCode: isProd ? undefined : env.DEV_OTP_CODE || '12345',
+  };
+
+  if (errors.length > 0) {
+    throw new Error(`Invalid configuration:\n- ${errors.join('\n- ')}`);
+  }
+  return Object.freeze(config);
+}
+
+dotenv.config({
+  path: path.resolve(__dirname, '..', process.env.NODE_ENV === 'test' ? '.env.test' : '.env'),
+  quiet: true,
+});
+
+module.exports = { config: loadConfig(process.env), loadConfig };
+
+
+=== src\constants\enums.js ===
+'use strict';
+
+const APPOINTMENT_STATUS = Object.freeze({
+  BOOKED: 'booked',
+  COMPLETED: 'completed',
+  CANCELLED: 'cancelled',
+});
+
+module.exports = { APPOINTMENT_STATUS, APPOINTMENT_STATUSES: Object.values(APPOINTMENT_STATUS) };
+
+
+=== src\constants\roles.js ===
+'use strict';
+
+const ROLES = Object.freeze({
+  SUPER_ADMIN: 'superAdmin',
+  ADMIN: 'admin',
+  SHOP_OWNER: 'shopOwner',
+  BARBER: 'barber',
+  CUSTOMER: 'customer',
+});
+
+const SYSTEM_ACTOR = 'system';
+
+const GLOBAL_ROLES = Object.freeze([ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.CUSTOMER]);
+
+const ROLE_PRIORITY = Object.freeze([ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.SHOP_OWNER, ROLES.BARBER, ROLES.CUSTOMER]);
+
+const USER_ROLES = Object.freeze(Object.values(ROLES));
+const ALL_ACTOR_ROLES = Object.freeze([...USER_ROLES, SYSTEM_ACTOR]);
+
+module.exports = { ROLES, GLOBAL_ROLES, ROLE_PRIORITY, SYSTEM_ACTOR, USER_ROLES, ALL_ACTOR_ROLES };
+
+
+=== src\constants\time.js ===
+'use strict';
+
+const DAY_KEY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const TEHRAN_OFFSET_MINUTES = 210;
+
+module.exports = { DAY_KEY_PATTERN, TEHRAN_OFFSET_MINUTES };
+
+
+=== src\controllers\appointment.js ===
+'use strict';
+
+const v = require('../helpers/validate');
+const { dayRange } = require('../helpers/dayRange');
+const { AppError } = require('../helpers/AppError');
+const { APPOINTMENT_STATUS } = require('../constants/enums');
+const { isPlatformStaff } = require('../helpers/roles');
+const appointmentService = require('../services/appointment');
+
+const view = (a) => ({
+  id: a._id,
+  shopId: a.shopId,
+  barberId: a.barberId,
+  serviceId: a.serviceId,
+  customerId: a.customerId,
+  start: a.start,
+  end: a.end,
+  price: a.price,
+  status: a.status,
+});
+
+const detailedView = (a) => ({
+  id: a._id,
+  shopId: a.shopId?._id,
+  shopName: a.shopId?.name,
+  barberName: a.barberId?.displayName,
+  serviceTitle: a.serviceId?.title,
+  start: a.start,
+  end: a.end,
+  price: a.price,
+  status: a.status,
+});
+
+const staffView = (a) => ({
+  id: a._id,
+  customerName: a.customerId?.name,
+  customerMobile: a.customerId?.mobile,
+  barberName: a.barberId?.displayName,
+  serviceTitle: a.serviceId?.title,
+  start: a.start,
+  end: a.end,
+  price: a.price,
+  status: a.status,
+});
+
+exports.create = async (req, res) => {
+  const b = req.body ?? {};
+  const appointment = await appointmentService.create({
+    customerId: req.auth.userId,
+    barberId: v.objectId(b.barberId, 'barberId'),
+    serviceId: v.objectId(b.serviceId, 'serviceId'),
+    start: v.datetime(b.start, 'start'),
+  });
+  await req.audit({ action: 'appointment.create', entityType: 'appointments', entityId: appointment._id, after: appointment });
+  res.status(201).json({ appointment: view(appointment) });
+};
+
+exports.listMine = async (req, res) => {
+  const items = await appointmentService.listForCustomer(req.auth.userId);
+  res.json({ items: items.map(detailedView) });
+};
+
+function canAccess(auth, appointment) {
+  const isOwnerOfAppointment = String(appointment.customerId) === String(auth.userId);
+  const isShopStaff = auth.shopId && String(auth.shopId) === String(appointment.shopId);
+  return isOwnerOfAppointment || isShopStaff || isPlatformStaff(auth.roles);
+}
+
+exports.get = async (req, res) => {
+  const appointment = await appointmentService.getOrThrow(v.objectId(req.params.id, 'id'));
+  if (!canAccess(req.auth, appointment)) throw AppError.forbidden();
+  res.json({ appointment: view(appointment) });
+};
+
+exports.cancel = async (req, res) => {
+  const appointment = await appointmentService.getOrThrow(v.objectId(req.params.id, 'id'));
+  if (!canAccess(req.auth, appointment)) throw AppError.forbidden();
+  const before = view(appointment);
+  const byCustomer = String(appointment.customerId) === String(req.auth.userId);
+  await appointmentService.cancel(appointment, { byCustomer });
+  await req.audit({ action: 'appointment.cancel', entityType: 'appointments', entityId: appointment._id, before, after: view(appointment) });
+  res.json({ appointment: view(appointment) });
+};
+
+exports.listForShop = async (req, res) => {
+  const shopId = v.objectId(req.params.shopId, 'shopId');
+  const range = req.query.date ? dayRange(v.dayKey(req.query.date, 'date')) : {};
+  const items = await appointmentService.listForShop(shopId, range);
+  res.json({ items: items.map(staffView) });
+};
+
+exports.changeStatus = async (req, res) => {
+  const shopId = v.objectId(req.params.shopId, 'shopId');
+  const status = v.oneOf(req.body?.status, 'status', [APPOINTMENT_STATUS.COMPLETED, APPOINTMENT_STATUS.CANCELLED]);
+  const appointment = await appointmentService.getOrThrow(v.objectId(req.params.id, 'id'));
+  if (String(appointment.shopId) !== shopId) throw AppError.notFound('Ù†ÙˆØ¨Øª ÛŒØ§ÙØª Ù†Ø´Ø¯');
+  const before = view(appointment);
+  await appointmentService.changeStatus(appointment, status);
+  await req.audit({ action: 'appointment.status', entityType: 'appointments', entityId: appointment._id, before, after: view(appointment) });
+  res.json({ appointment: view(appointment) });
+};
+
+
+=== src\controllers\auth.js ===
+'use strict';
+
+const { ROLES } = require('../constants/roles');
+const { AppError } = require('../helpers/AppError');
+const { normalizeMobile, toEnglishDigits } = require('../helpers/mobile');
+const { config } = require('../config');
+const otpService = require('../services/otp');
+const sessionService = require('../services/session');
+const userService = require('../services/user');
+const { COOKIE_NAME } = require('../middlewares/auth');
+
+function cookieOptions() {
+  return {
+    httpOnly: true,
+    sameSite: config.cookieSameSite,
+    secure: config.isProd,
+    maxAge: sessionService.ttlSeconds() * 1000,
+    path: '/',
+  };
+}
+
+function requireMobile(value) {
+  const mobile = normalizeMobile(value);
+  if (!mobile) throw AppError.validation('Ø´Ù…Ø§Ø±Ù‡ Ù…ÙˆØ¨Ø§ÛŒÙ„ Ù…Ø¹ØªØ¨Ø± Ù†ÛŒØ³Øª');
+  return mobile;
+}
+
+exports.sendOtp = async (req, res) => {
+  const mobile = requireMobile(req.body?.mobile);
+  const { expiresInSeconds } = await otpService.send(mobile);
+  res.json({ message: 'Ú©Ø¯ ØªØ§ÛŒÛŒØ¯ Ø§Ø±Ø³Ø§Ù„ Ø´Ø¯', expiresInSeconds });
+};
+
+exports.verify = async (req, res) => {
+  const mobile = requireMobile(req.body?.mobile);
+  const code = toEnglishDigits(req.body?.code).trim();
+  if (!/^\d{5}$/.test(code)) throw AppError.validation('Ú©Ø¯ ØªØ§ÛŒÛŒØ¯ Ø¨Ø§ÛŒØ¯ Ûµ Ø±Ù‚Ù… Ø¨Ø§Ø´Ø¯');
+
+  await otpService.verify(mobile, code);
+
+  const { user, isNew } = await userService.findOrCreateByMobile(mobile);
+  if (!user.isActive) throw AppError.forbidden('Ø­Ø³Ø§Ø¨ Ø´Ù…Ø§ ØºÛŒØ±ÙØ¹Ø§Ù„ Ø§Ø³Øª');
+
+  if (isNew) {
+    await req.audit({
+      actor: { userId: user._id, role: ROLES.CUSTOMER },
+      action: 'user.register',
+      entityType: 'users',
+      entityId: user._id,
+      after: user,
+    });
+  }
+
+  const token = await sessionService.create(user._id);
+  res.cookie(COOKIE_NAME, token, cookieOptions());
+  res.json({ user: { id: user._id, mobile: user.mobile, name: user.name }, isNew });
+};
+
+exports.logout = async (req, res) => {
+  await sessionService.destroy(req.cookies?.[COOKIE_NAME]);
+  res.clearCookie(COOKIE_NAME, { ...cookieOptions(), maxAge: undefined });
+  res.json({ message: 'Ø®Ø§Ø±Ø¬ Ø´Ø¯ÛŒØ¯' });
+};
+
+exports.me = (req, res) => {
+  const { userId, mobile, name, role, roles, shopId, barberId } = req.auth;
+  res.json({ user: { id: userId, mobile, name, role, roles, shopId, barberId } });
+};
+
+
+=== src\controllers\barber.js ===
+'use strict';
+
+const v = require('../helpers/validate');
+const { normalizeMobile } = require('../helpers/mobile');
+const { AppError } = require('../helpers/AppError');
+const shopService = require('../services/shop');
+const barberService = require('../services/barber');
+
+const view = (b) => ({
+  id: b._id,
+  displayName: b.displayName,
+  isOwner: b.isOwner,
+  isActive: b.isActive,
+  ...(b.userId?.mobile && { mobile: b.userId.mobile }),
+});
+
+const shopIdOf = (req) => v.objectId(req.params.shopId, 'shopId');
+
+exports.list = async (req, res) => {
+  const shopId = shopIdOf(req);
+  await shopService.getOrThrow(shopId);
+  const barbers = await barberService.listByShop(shopId);
+  res.json({ items: barbers.map((b) => ({ id: b._id, displayName: b.displayName, isOwner: b.isOwner })) });
+};
+
+exports.create = async (req, res) => {
+  const shopId = shopIdOf(req);
+  await shopService.getOrThrow(shopId);
+  const mobile = normalizeMobile(req.body?.mobile);
+  if (!mobile) throw AppError.validation('Ù…ÙˆØ¨Ø§ÛŒÙ„ Ù…Ø¹ØªØ¨Ø± Ù†ÛŒØ³Øª');
+  const displayName = v.string(req.body?.displayName, 'displayName', { min: 2, max: 80 });
+
+  const barber = await barberService.add(shopId, { mobile, displayName });
+  await req.audit({ action: 'barber.create', entityType: 'barbers', entityId: barber._id, after: barber });
+  res.status(201).json({ barber: view(barber) });
+};
+
+exports.update = async (req, res) => {
+  const barber = await barberService.getInShopOrThrow(shopIdOf(req), v.objectId(req.params.barberId, 'barberId'));
+  const before = view(barber);
+  const displayName = v.string(req.body?.displayName, 'displayName', { min: 2, max: 80 });
+  await barberService.update(barber, { displayName });
+  await req.audit({ action: 'barber.update', entityType: 'barbers', entityId: barber._id, before, after: view(barber) });
+  res.json({ barber: view(barber) });
+};
+
+exports.remove = async (req, res) => {
+  const barber = await barberService.getInShopOrThrow(shopIdOf(req), v.objectId(req.params.barberId, 'barberId'));
+  const before = view(barber);
+  await barberService.deactivate(barber);
+  await req.audit({ action: 'barber.deactivate', entityType: 'barbers', entityId: barber._id, before, after: view(barber) });
+  res.json({ barber: view(barber) });
+};
+
+
+=== src\controllers\barberService.js ===
+'use strict';
+
+const v = require('../helpers/validate');
+const barberService = require('../services/barber');
+const offerService = require('../services/barberService');
+
+const view = (o) => ({
+  serviceId: o.serviceId?._id ?? o.serviceId,
+  title: o.serviceId?.title,
+  price: o.price,
+  durationMinutes: o.durationMinutes,
+  isActive: o.isActive,
+});
+
+const barberOf = (req) => barberService.getInShopOrThrow(v.objectId(req.params.shopId, 'shopId'), v.objectId(req.params.barberId, 'barberId'));
+
+exports.list = async (req, res) => {
+  const barber = await barberOf(req);
+  const items = await offerService.list(barber._id);
+  res.json({ items: items.map(view) });
+};
+
+exports.set = async (req, res) => {
+  const barber = await barberOf(req);
+  const serviceId = v.objectId(req.params.serviceId, 'serviceId');
+  const offer = await offerService.set(barber, serviceId, {
+    price: v.int(req.body?.price, 'price', { min: 0 }),
+    durationMinutes: v.int(req.body?.durationMinutes, 'durationMinutes', { min: 5, max: 480, multipleOf: 5 }),
+  });
+  await req.audit({ action: 'barberService.set', entityType: 'barberServices', entityId: offer._id, after: offer });
+  res.json({ service: view(offer) });
+};
+
+exports.remove = async (req, res) => {
+  const barber = await barberOf(req);
+  const offer = await offerService.remove(barber._id, v.objectId(req.params.serviceId, 'serviceId'));
+  await req.audit({ action: 'barberService.remove', entityType: 'barberServices', entityId: offer._id, after: offer });
+  res.json({ service: view(offer) });
+};
+
+
+=== src\controllers\health.js ===
+'use strict';
+
+const { runHealthChecks } = require('../helpers/health');
+const { pingMongo } = require('../db/mongo');
+const { pingRedis } = require('../db/redis');
+
+exports.live = (req, res) => {
+  res.json({ status: 'ok' });
+};
+
+exports.ready = async (req, res) => {
+  const { healthy, checks } = await runHealthChecks({ mongo: pingMongo, redis: pingRedis });
+  res.status(healthy ? 200 : 503).json({ status: healthy ? 'ok' : 'degraded', checks });
+};
+
+
+=== src\controllers\service.js ===
+'use strict';
+
+const v = require('../helpers/validate');
+const serviceService = require('../services/service');
+
+const view = (s) => ({ id: s._id, title: s.title, description: s.description, isActive: s.isActive });
+
+exports.list = async (req, res) => {
+  const items = await serviceService.list();
+  res.json({ items: items.map(view) });
+};
+
+exports.create = async (req, res) => {
+  const service = await serviceService.create({
+    title: v.string(req.body?.title, 'title', { min: 2, max: 80 }),
+    description: v.string(req.body?.description, 'description', { min: 0, max: 500, optional: true }) ?? '',
+  });
+  await req.audit({ action: 'service.create', entityType: 'services', entityId: service._id, after: service });
+  res.status(201).json({ service: view(service) });
+};
+
+exports.update = async (req, res) => {
+  const b = req.body ?? {};
+  const service = await serviceService.getOrThrow(v.objectId(req.params.id, 'id'));
+  const before = view(service);
+  const changes = {};
+  if (b.title !== undefined) changes.title = v.string(b.title, 'title', { min: 2, max: 80 });
+  if (b.description !== undefined) changes.description = v.string(b.description, 'description', { min: 0, max: 500 });
+  if (b.isActive !== undefined) changes.isActive = v.boolean(b.isActive, 'isActive');
+  await serviceService.update(service, changes);
+  await req.audit({ action: 'service.update', entityType: 'services', entityId: service._id, before, after: view(service) });
+  res.json({ service: view(service) });
+};
+
+exports.remove = async (req, res) => {
+  const service = await serviceService.getOrThrow(v.objectId(req.params.id, 'id'));
+  const before = view(service);
+  await serviceService.deactivate(service);
+  await req.audit({ action: 'service.deactivate', entityType: 'services', entityId: service._id, before, after: view(service) });
+  res.json({ service: view(service) });
+};
+
+
+=== src\controllers\shop.js ===
+'use strict';
+
+const v = require('../helpers/validate');
+const { normalizeMobile } = require('../helpers/mobile');
+const { AppError } = require('../helpers/AppError');
+const shopService = require('../services/shop');
+
+const view = (s) => ({ id: s._id, name: s.name, slug: s.slug, city: s.city, address: s.address, phone: s.phone, isActive: s.isActive });
+
+exports.list = async (req, res) => {
+  const page = v.integer(req.query.page, { fallback: 1 });
+  const limit = v.integer(req.query.limit, { fallback: 20, max: 100 });
+  const city = typeof req.query.city === 'string' ? req.query.city : undefined;
+  const result = await shopService.list({ city, page, limit });
+  res.json({ ...result, items: result.items.map(view) });
+};
+
+exports.get = async (req, res) => {
+  const shop = await shopService.getOrThrow(v.objectId(req.params.shopId, 'shopId'));
+  if (!shop.isActive) throw AppError.notFound('Ø¢Ø±Ø§ÛŒØ´Ú¯Ø§Ù‡ ÛŒØ§ÙØª Ù†Ø´Ø¯');
+  res.json({ shop: view(shop) });
+};
+
+exports.create = async (req, res) => {
+  const b = req.body ?? {};
+  const ownerMobile = normalizeMobile(b.ownerMobile);
+  if (!ownerMobile) throw AppError.validation('Ù…ÙˆØ¨Ø§ÛŒÙ„ Ù…Ø§Ù„Ú© Ù…Ø¹ØªØ¨Ø± Ù†ÛŒØ³Øª');
+
+  const { shop, barber } = await shopService.create({
+    name: v.string(b.name, 'name', { min: 2, max: 100 }),
+    slug: v.slug(b.slug, 'slug'),
+    city: v.string(b.city, 'city', { max: 60, min: 0, optional: true }) ?? '',
+    address: v.string(b.address, 'address', { max: 300, min: 0, optional: true }) ?? '',
+    phone: v.string(b.phone, 'phone', { max: 20, min: 0, optional: true }) ?? '',
+    ownerMobile,
+    ownerName: v.string(b.ownerName, 'ownerName', { min: 2, max: 80 }),
+  });
+  await req.audit({ action: 'shop.create', entityType: 'shops', entityId: shop._id, after: shop, meta: { ownerBarberId: barber._id } });
+  res.status(201).json({ shop: view(shop) });
+};
+
+exports.update = async (req, res) => {
+  const b = req.body ?? {};
+  const shop = await shopService.getOrThrow(v.objectId(req.params.shopId, 'shopId'));
+  const before = view(shop);
+  const changes = {};
+  if (b.name !== undefined) changes.name = v.string(b.name, 'name', { min: 2, max: 100 });
+  if (b.city !== undefined) changes.city = v.string(b.city, 'city', { min: 0, max: 60 });
+  if (b.address !== undefined) changes.address = v.string(b.address, 'address', { min: 0, max: 300 });
+  if (b.phone !== undefined) changes.phone = v.string(b.phone, 'phone', { min: 0, max: 20 });
+  await shopService.update(shop, changes);
+  await req.audit({ action: 'shop.update', entityType: 'shops', entityId: shop._id, before, after: view(shop) });
+  res.json({ shop: view(shop) });
+};
+
+exports.remove = async (req, res) => {
+  const shop = await shopService.getOrThrow(v.objectId(req.params.shopId, 'shopId'));
+  const before = view(shop);
+  await shopService.deactivate(shop);
+  await req.audit({ action: 'shop.deactivate', entityType: 'shops', entityId: shop._id, before, after: view(shop) });
+  res.json({ shop: view(shop) });
+};
+
+
+=== src\controllers\user.js ===
+'use strict';
+
+const v = require('../helpers/validate');
+const { AppError } = require('../helpers/AppError');
+const userService = require('../services/user');
+
+const view = (u) => ({ id: u._id, mobile: u.mobile, name: u.name, roles: u.roles, isActive: u.isActive });
+
+exports.updateMe = async (req, res) => {
+  const name = v.string(req.body?.name, 'name', { min: 2, max: 80 });
+  const user = await userService.getOrThrow(req.auth.userId);
+  const before = view(user);
+  await userService.updateName(user, name);
+  await req.audit({ action: 'user.update', entityType: 'users', entityId: user._id, before, after: view(user) });
+  res.json({ user: view(user) });
+};
+
+exports.list = async (req, res) => {
+  const page = v.integer(req.query.page, { fallback: 1 });
+  const limit = v.integer(req.query.limit, { fallback: 20, max: 100 });
+  const result = await userService.list({ page, limit });
+  res.json({ ...result, items: result.items.map(view) });
+};
+
+exports.get = async (req, res) => {
+  res.json({ user: view(await userService.getOrThrow(v.objectId(req.params.id, 'id'))) });
+};
+
+exports.deactivate = async (req, res) => {
+  const id = v.objectId(req.params.id, 'id');
+  if (id === String(req.auth.userId)) throw AppError.conflict('Ù†Ù…ÛŒâ€ŒØªÙˆØ§Ù†ÛŒØ¯ Ø­Ø³Ø§Ø¨ Ø®ÙˆØ¯ØªØ§Ù† Ø±Ø§ ØºÛŒØ±ÙØ¹Ø§Ù„ Ú©Ù†ÛŒØ¯');
+  const user = await userService.getOrThrow(id);
+  const before = view(user);
+  await userService.setActive(user, false);
+  await req.audit({ action: 'user.deactivate', entityType: 'users', entityId: user._id, before, after: view(user) });
+  res.json({ user: view(user) });
+};
+
+
+=== src\db\mongo.js ===
+'use strict';
+
+const mongoose = require('mongoose');
+const { config } = require('../config');
+const { logger } = require('../helpers/logger');
+
+async function connectMongo() {
+  mongoose.set('strictQuery', true);
+
+  mongoose.connection.on('disconnected', () => logger.warn('mongo disconnected'));
+  mongoose.connection.on('reconnected', () => logger.info('mongo reconnected'));
+  mongoose.connection.on('error', (err) => logger.error({ err }, 'mongo error'));
+
+  await mongoose.connect(config.mongoUri, { serverSelectionTimeoutMS: 5000 });
+  logger.info('mongo connected');
+}
+
+async function pingMongo() {
+  if (mongoose.connection.readyState !== 1) return false;
+  await mongoose.connection.db.command({ ping: 1 });
+  return true;
+}
+
+async function disconnectMongo() {
+  await mongoose.disconnect();
+}
+
+module.exports = { connectMongo, pingMongo, disconnectMongo };
+
+
+=== src\db\redis.js ===
+'use strict';
+
+const Redis = require('ioredis');
+const { config } = require('../config');
+const { logger } = require('../helpers/logger');
+
+const STARTUP_TIMEOUT_MS = 10000;
+
+const redis = new Redis(config.redisUrl, {
+  lazyConnect: true,
+  maxRetriesPerRequest: 3,
+  retryStrategy: (times) => Math.min(times * 200, 2000),
+});
+
+redis.on('error', (err) => logger.error({ err }, 'redis error'));
+redis.on('reconnecting', () => logger.warn('redis reconnecting'));
+redis.on('ready', () => logger.info('redis ready'));
+
+async function connectRedis() {
+  let timer;
+  try {
+    await Promise.race([
+      redis.connect(),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('redis connect timeout')), STARTUP_TIMEOUT_MS);
+      }),
+    ]);
+  } catch (err) {
+    redis.disconnect();
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function pingRedis() {
+  return (await redis.ping()) === 'PONG';
+}
+
+async function closeRedis() {
+  if (redis.status === 'end') return;
+  try {
+    await redis.quit();
+  } catch {
+    redis.disconnect();
+  }
+}
+
+module.exports = { redis, connectRedis, pingRedis, closeRedis };
+
+
+=== src\helpers\AppError.js ===
+'use strict';
+
+class AppError extends Error {
+  constructor(message, { statusCode = 500, code = 'INTERNAL_ERROR', details, cause, isOperational = true } = {}) {
+    super(message, cause ? { cause } : undefined);
+    this.name = 'AppError';
+    this.statusCode = statusCode;
+    this.code = code;
+    this.details = details;
+    this.isOperational = isOperational;
+    Error.captureStackTrace?.(this, AppError);
+  }
+
+  static badRequest(message = 'Ø¯Ø±Ø®ÙˆØ§Ø³Øª Ù†Ø§Ù…Ø¹ØªØ¨Ø± Ø§Ø³Øª', details) {
+    return new AppError(message, { statusCode: 400, code: 'BAD_REQUEST', details });
+  }
+
+  static unauthorized(message = 'Ø§Ø¨ØªØ¯Ø§ ÙˆØ§Ø±Ø¯ Ø´ÙˆÛŒØ¯') {
+    return new AppError(message, { statusCode: 401, code: 'UNAUTHORIZED' });
+  }
+
+  static forbidden(message = 'Ø§Ø¬Ø§Ø²Ù‡ Ø§ÛŒÙ† Ú©Ø§Ø± Ø±Ø§ Ù†Ø¯Ø§Ø±ÛŒØ¯') {
+    return new AppError(message, { statusCode: 403, code: 'FORBIDDEN' });
+  }
+
+  static notFound(message = 'ÛŒØ§ÙØª Ù†Ø´Ø¯') {
+    return new AppError(message, { statusCode: 404, code: 'NOT_FOUND' });
+  }
+
+  static conflict(message = 'ØªØ¯Ø§Ø®Ù„ Ø¨Ø§ ÙˆØ¶Ø¹ÛŒØª ÙØ¹Ù„ÛŒ', details, code = 'CONFLICT') {
+    return new AppError(message, { statusCode: 409, code, details });
+  }
+
+  static paymentFailed(message = 'Ù¾Ø±Ø¯Ø§Ø®Øª Ù†Ø§Ù…ÙˆÙÙ‚ Ø¨ÙˆØ¯') {
+    return new AppError(message, { statusCode: 402, code: 'PAYMENT_FAILED' });
+  }
+
+  static tooManyRequests(message = 'ØªØ¹Ø¯Ø§Ø¯ Ø¯Ø±Ø®ÙˆØ§Ø³Øªâ€ŒÙ‡Ø§ Ø²ÛŒØ§Ø¯ Ø§Ø³ØªØ› Ú©Ù…ÛŒ Ø¨Ø¹Ø¯ Ø¯ÙˆØ¨Ø§Ø±Ù‡ ØªÙ„Ø§Ø´ Ú©Ù†ÛŒØ¯') {
+    return new AppError(message, { statusCode: 429, code: 'TOO_MANY_REQUESTS' });
+  }
+
+  static validation(message = 'Ø¯Ø§Ø¯Ù‡â€ŒÙ‡Ø§ÛŒ ÙˆØ±ÙˆØ¯ÛŒ Ù…Ø¹ØªØ¨Ø± Ù†ÛŒØ³ØªÙ†Ø¯', details) {
+    return new AppError(message, { statusCode: 422, code: 'VALIDATION_ERROR', details });
+  }
+}
+
+module.exports = { AppError };
+
+
+=== src\helpers\auditEntry.js ===
+'use strict';
+
+const { ALL_ACTOR_ROLES } = require('../constants/roles');
+
+const SENSITIVE_KEY = /^(pass(word|wd)?|otp(code)?|.*token|.*secret|api_?key)$/i;
+
+function redact(node) {
+  if (Array.isArray(node)) return node.map(redact);
+  if (node && typeof node === 'object') {
+    const out = {};
+    for (const [key, value] of Object.entries(node)) {
+      out[key] = SENSITIVE_KEY.test(key) ? '[REDACTED]' : redact(value);
+    }
+    return out;
+  }
+  return node;
+}
+
+function toSnapshot(value) {
+  if (value === undefined || value === null) return null;
+  const plain = typeof value.toObject === 'function' ? value.toObject() : value;
+  const json = JSON.stringify(plain);
+  return json === undefined ? null : redact(JSON.parse(json));
+}
+
+function buildEntry(entry) {
+  const { actor, action, entityType, entityId = null, before, after, meta, requestId, ip } = entry ?? {};
+
+  if (!actor || !ALL_ACTOR_ROLES.includes(actor.role)) {
+    throw new TypeError('audit: actor.role is missing or invalid');
+  }
+  if (typeof action !== 'string' || action.trim() === '') {
+    throw new TypeError('audit: action is required');
+  }
+  if (typeof entityType !== 'string' || entityType.trim() === '') {
+    throw new TypeError('audit: entityType is required');
+  }
+
+  return {
+    actor: { userId: actor.userId ?? null, role: actor.role, shopId: actor.shopId ?? null },
+    action: action.trim(),
+    entityType: entityType.trim(),
+    entityId: entityId ?? null,
+    before: toSnapshot(before),
+    after: toSnapshot(after),
+    meta: toSnapshot(meta),
+    requestId: requestId ?? null,
+    ip: ip ?? null,
+  };
+}
+
+module.exports = { buildEntry, toSnapshot };
+
+
+=== src\helpers\dayRange.js ===
+'use strict';
+
+const { TEHRAN_OFFSET_MINUTES } = require('../constants/time');
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function dayRange(dayKey) {
+  const from = new Date(Date.parse(`${dayKey}T00:00:00Z`) - TEHRAN_OFFSET_MINUTES * 60 * 1000);
+  return { from, to: new Date(from.getTime() + DAY_MS) };
+}
+
+module.exports = { dayRange };
+
+
+=== src\helpers\health.js ===
+'use strict';
+
+async function runHealthChecks(checks, { timeoutMs = 2000 } = {}) {
+  const results = {};
+
+  await Promise.all(
+    Object.entries(checks).map(async ([name, check]) => {
+      let timer;
+      try {
+        const ok = await Promise.race([
+          Promise.resolve().then(check),
+          new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error('timeout')), timeoutMs);
+          }),
+        ]);
+        results[name] = ok === false ? 'down' : 'up';
+      } catch {
+        results[name] = 'down';
+      } finally {
+        clearTimeout(timer);
+      }
+    }),
+  );
+
+  const healthy = Object.values(results).every((status) => status === 'up');
+  return { healthy, checks: results };
+}
+
+module.exports = { runHealthChecks };
+
+
+=== src\helpers\logger.js ===
+'use strict';
+
+const { config } = require('../config');
+const { getContext } = require('../middlewares/requestContext');
+
+const LEVELS = Object.freeze({ debug: 10, info: 20, warn: 30, error: 40, silent: 100 });
+
+function serializeError(err) {
+  if (!(err instanceof Error)) return err;
+  const out = { type: err.name, message: err.message, stack: err.stack };
+  if (err.code !== undefined) out.code = err.code;
+  if (err.cause) out.cause = serializeError(err.cause);
+  return out;
+}
+
+function safeStringify(record) {
+  try {
+    return JSON.stringify(record);
+  } catch {
+    return JSON.stringify({
+      level: record.level,
+      time: record.time,
+      msg: record.msg,
+      logError: 'unserializable log payload',
+    });
+  }
+}
+
+function createLogger({
+  level = 'info',
+  base = {},
+  stream = process.stdout,
+  getContext = () => ({}),
+  now = () => new Date(),
+} = {}) {
+  const threshold = LEVELS[level] ?? LEVELS.info;
+
+  const build = (bindings) => {
+    const emit = (levelName, args) => {
+      if (LEVELS[levelName] < threshold) return;
+
+      const [first, second] = args;
+      let fields = {};
+      let msg;
+      if (first instanceof Error) {
+        fields = { err: serializeError(first) };
+        msg = second;
+      } else if (first !== null && typeof first === 'object') {
+        fields = { ...first };
+        if (fields.err instanceof Error) fields.err = serializeError(fields.err);
+        msg = second;
+      } else {
+        msg = first;
+      }
+
+      const record = {
+        ...base,
+        ...bindings,
+        ...getContext(),
+        ...fields,
+        level: levelName,
+        time: now().toISOString(),
+      };
+      if (msg !== undefined) record.msg = msg;
+      stream.write(`${safeStringify(record)}\n`);
+    };
+
+    return {
+      debug: (...args) => emit('debug', args),
+      info: (...args) => emit('info', args),
+      warn: (...args) => emit('warn', args),
+      error: (...args) => emit('error', args),
+      child: (extra) => build({ ...bindings, ...extra }),
+    };
+  };
+
+  return build({});
+}
+
+const logger = createLogger({
+  level: config.logLevel,
+  base: { app: 'barbershop-api' },
+  getContext,
+});
+
+module.exports = { logger, createLogger, serializeError, LEVELS };
+
+
+=== src\helpers\mobile.js ===
+'use strict';
+
+const PERSIAN_DIGITS = 'Û°Û±Û²Û³Û´ÛµÛ¶Û·Û¸Û¹';
+const ARABIC_DIGITS = 'Ù Ù¡Ù¢Ù£Ù¤Ù¥Ù¦Ù§Ù¨Ù©';
+
+function toEnglishDigits(value) {
+  return String(value ?? '').replace(/[Û°-Û¹Ù -Ù©]/g, (ch) => {
+    const i = PERSIAN_DIGITS.indexOf(ch);
+    return String(i >= 0 ? i : ARABIC_DIGITS.indexOf(ch));
+  });
+}
+
+function normalizeMobile(input) {
+  let s = toEnglishDigits(input).replace(/[\s\-()]/g, '');
+  if (s.startsWith('+98')) s = s.slice(3);
+  else if (s.startsWith('0098')) s = s.slice(4);
+  else if (s.startsWith('98') && s.length === 12) s = s.slice(2);
+  if (s.length === 10 && s.startsWith('9')) s = `0${s}`;
+  return /^09\d{9}$/.test(s) ? s : null;
+}
+
+module.exports = { normalizeMobile, toEnglishDigits };
+
+
+=== src\helpers\roles.js ===
+'use strict';
+
+const { ROLES, GLOBAL_ROLES, ROLE_PRIORITY } = require('../constants/roles');
+
+function resolveRoles(user, barber) {
+  const roles = new Set(user.roles.filter((role) => GLOBAL_ROLES.includes(role)));
+  if (barber) {
+    roles.add(ROLES.BARBER);
+    if (barber.isOwner) roles.add(ROLES.SHOP_OWNER);
+  }
+  return [...roles];
+}
+
+function primaryRole(roles) {
+  return ROLE_PRIORITY.find((role) => roles.includes(role)) ?? ROLES.CUSTOMER;
+}
+
+function isPlatformStaff(roles) {
+  return roles.includes(ROLES.SUPER_ADMIN) || roles.includes(ROLES.ADMIN);
+}
+
+module.exports = { resolveRoles, primaryRole, isPlatformStaff };
+
+
+=== src\helpers\validate.js ===
+'use strict';
+
+const { AppError } = require('./AppError');
+const { DAY_KEY_PATTERN } = require('../constants/time');
+
+const OBJECT_ID = /^[a-f\d]{24}$/i;
+const SLUG = /^[a-z0-9][a-z0-9-]{1,60}$/;
+
+function fail(field, message) {
+  throw AppError.validation(message, [{ field, message }]);
+}
+
+function string(value, field, { min = 1, max = 200, optional = false } = {}) {
+  if (value === undefined) {
+    if (optional) return undefined;
+    fail(field, `${field} Ø§Ù„Ø²Ø§Ù…ÛŒ Ø§Ø³Øª`);
+  }
+  if (typeof value !== 'string') fail(field, `${field} Ø¨Ø§ÛŒØ¯ Ù…ØªÙ† Ø¨Ø§Ø´Ø¯`);
+  const text = value.trim();
+  if (text.length < min || text.length > max) fail(field, `${field} Ø¨Ø§ÛŒØ¯ Ø¨ÛŒÙ† ${min} ØªØ§ ${max} Ø­Ø±Ù Ø¨Ø§Ø´Ø¯`);
+  return text;
+}
+
+function boolean(value, field, { optional = false } = {}) {
+  if (value === undefined && optional) return undefined;
+  if (typeof value !== 'boolean') fail(field, `${field} Ø¨Ø§ÛŒØ¯ true ÛŒØ§ false Ø¨Ø§Ø´Ø¯`);
+  return value;
+}
+
+function int(value, field, { min = 0, max = Number.MAX_SAFE_INTEGER, multipleOf = 1, optional = false } = {}) {
+  if (value === undefined && optional) return undefined;
+  if (!Number.isInteger(value)) fail(field, `${field} Ø¨Ø§ÛŒØ¯ Ø¹Ø¯Ø¯ ØµØ­ÛŒØ­ Ø¨Ø§Ø´Ø¯`);
+  if (value < min || value > max) fail(field, `${field} Ø¨Ø§ÛŒØ¯ Ø¨ÛŒÙ† ${min} ØªØ§ ${max} Ø¨Ø§Ø´Ø¯`);
+  if (value % multipleOf !== 0) fail(field, `${field} Ø¨Ø§ÛŒØ¯ Ù…Ø¶Ø±Ø¨ ${multipleOf} Ø¨Ø§Ø´Ø¯`);
+  return value;
+}
+
+function objectId(value, field) {
+  if (typeof value !== 'string' || !OBJECT_ID.test(value)) fail(field, `${field} Ù†Ø§Ù…Ø¹ØªØ¨Ø± Ø§Ø³Øª`);
+  return value;
+}
+
+function slug(value, field) {
+  const text = string(value, field, { min: 2, max: 61 }).toLowerCase();
+  if (!SLUG.test(text)) fail(field, `${field} ÙÙ‚Ø· Ù…ÛŒâ€ŒØªÙˆØ§Ù†Ø¯ Ø­Ø±ÙˆÙ Ú©ÙˆÚ†Ú© Ø§Ù†Ú¯Ù„ÛŒØ³ÛŒØŒ Ø¹Ø¯Ø¯ Ùˆ Ø®Ø· ØªÛŒØ±Ù‡ Ø¨Ø§Ø´Ø¯`);
+  return text;
+}
+
+function dayKey(value, field) {
+  const text = string(value, field, { min: 10, max: 10 });
+  const date = new Date(`${text}T00:00:00Z`);
+  const valid = DAY_KEY_PATTERN.test(text) && !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === text;
+  if (!valid) fail(field, `${field} Ø¨Ø§ÛŒØ¯ ØªØ§Ø±ÛŒØ® Ù…Ø¹ØªØ¨Ø± Ø¨Ù‡ Ø´Ú©Ù„ YYYY-MM-DD Ø¨Ø§Ø´Ø¯`);
+  return text;
+}
+
+function integer(value, { fallback, min = 1, max = 1000 }) {
+  const n = Number(value);
+  if (value === undefined || !Number.isInteger(n)) return fallback;
+  return Math.min(Math.max(n, min), max);
+}
+
+function oneOf(value, field, allowed, { optional = false } = {}) {
+  if (value === undefined && optional) return undefined;
+  if (!allowed.includes(value)) fail(field, `${field} Ø¨Ø§ÛŒØ¯ ÛŒÚ©ÛŒ Ø§Ø² Ø§ÛŒÙ†â€ŒÙ‡Ø§ Ø¨Ø§Ø´Ø¯: ${allowed.join('ØŒ ')}`);
+  return value;
+}
+
+const ISO_DATETIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
+
+function datetime(value, field) {
+  if (typeof value !== 'string' || !ISO_DATETIME.test(value)) {
+    fail(field, `${field} Ø¨Ø§ÛŒØ¯ Ø²Ù…Ø§Ù† ISO Ù‡Ù…Ø±Ø§Ù‡ Ø¨Ø§ Ù…Ù†Ø·Ù‚Ù‡ Ø²Ù…Ø§Ù†ÛŒ Ø¨Ø§Ø´Ø¯ (Ù…Ø«Ù„ 2026-11-10T06:30:00Z)`);
+  }
+  const date = new Date(value);
+  const [year, month, day] = value.slice(0, 10).split('-').map(Number);
+  const real = new Date(Date.UTC(year, month - 1, day));
+  const dateIsReal = real.getUTCFullYear() === year && real.getUTCMonth() === month - 1 && real.getUTCDate() === day;
+  if (Number.isNaN(date.getTime()) || !dateIsReal) fail(field, `${field} Ø²Ù…Ø§Ù† Ù…Ø¹ØªØ¨Ø±ÛŒ Ù†ÛŒØ³Øª`);
+  return date;
+}
+
+module.exports = { string, boolean, int, objectId, slug, dayKey, integer, oneOf, datetime };
+
+
+=== src\middlewares\audit.js ===
+'use strict';
+
+const auditService = require('../services/audit');
+
+function attachAudit(req, res, next) {
+  req.audit = (entry) =>
+    auditService.record({
+      ...entry,
+      actor: entry.actor ?? req.auth,
+      requestId: entry.requestId ?? req.id,
+      ip: entry.ip ?? req.ip,
+    });
+  next();
+}
+
+module.exports = attachAudit;
+
+
+=== src\middlewares\auth.js ===
+'use strict';
+
+const { ROLES } = require('../constants/roles');
+const { AppError } = require('../helpers/AppError');
+const { resolveRoles, primaryRole, isPlatformStaff } = require('../helpers/roles');
+const sessionService = require('../services/session');
+const User = require('../models/User');
+const Barber = require('../models/Barber');
+
+const COOKIE_NAME = 'token';
+
+async function loadAuth(req) {
+  const userId = await sessionService.getUserId(req.cookies?.[COOKIE_NAME]);
+  if (!userId) return null;
+
+  const [user, barber] = await Promise.all([
+    User.findById(userId),
+    Barber.findOne({ userId, isActive: true }),
+  ]);
+  if (!user || !user.isActive) return null;
+
+  const roles = resolveRoles(user, barber);
+  return {
+    userId: user._id,
+    mobile: user.mobile,
+    name: user.name,
+    role: primaryRole(roles),
+    roles,
+    shopId: barber ? barber.shopId : null,
+    barberId: barber ? barber._id : null,
+  };
+}
+
+async function authenticate(req, res, next) {
+  const auth = await loadAuth(req);
+  if (!auth) throw AppError.unauthorized();
+  req.auth = auth;
+  next();
+}
+
+async function optionalAuthenticate(req, res, next) {
+  const auth = await loadAuth(req);
+  if (auth) req.auth = auth;
+  next();
+}
+
+function requireRole(...allowed) {
+  return (req, res, next) => {
+    if (!req.auth.roles.some((role) => allowed.includes(role))) throw AppError.forbidden();
+    next();
+  };
+}
+
+function requireShopAccess(paramName = 'shopId') {
+  return (req, res, next) => {
+    const isMemberOfShop = req.auth.shopId && String(req.auth.shopId) === req.params[paramName];
+    if (!isPlatformStaff(req.auth.roles) && !isMemberOfShop) throw AppError.forbidden();
+    next();
+  };
+}
+
+module.exports = { COOKIE_NAME, authenticate, optionalAuthenticate, requireRole, requireShopAccess };
+
+
+=== src\middlewares\errorHandler.js ===
+'use strict';
+
+const { config } = require('../config');
+const { logger } = require('../helpers/logger');
+const { AppError } = require('../helpers/AppError');
+
+function normalizeError(err) {
+  if (err instanceof AppError) return err;
+
+  if (!(err instanceof Error)) {
+    return new AppError('Ø®Ø·Ø§ÛŒ Ø¯Ø§Ø®Ù„ÛŒ Ø³Ø±ÙˆØ±', { statusCode: 500, isOperational: false, cause: new Error(String(err)) });
+  }
+
+  if (err.type === 'entity.parse.failed') {
+    return AppError.badRequest('Ø¨Ø¯Ù†Ù‡ Ø¯Ø±Ø®ÙˆØ§Ø³Øª JSON Ù…Ø¹ØªØ¨Ø± Ù†ÛŒØ³Øª');
+  }
+  if (err.type === 'entity.too.large') {
+    return new AppError('Ø­Ø¬Ù… Ø¯Ø±Ø®ÙˆØ§Ø³Øª Ø¨ÛŒØ´ Ø§Ø² Ø­Ø¯ Ù…Ø¬Ø§Ø² Ø§Ø³Øª', { statusCode: 413, code: 'PAYLOAD_TOO_LARGE' });
+  }
+
+  if (err.name === 'ValidationError' && err.errors && typeof err.errors === 'object') {
+    const details = Object.entries(err.errors).map(([field, e]) => ({ field, message: e.message }));
+    return AppError.validation(undefined, details);
+  }
+  if (err.name === 'CastError') {
+    return AppError.badRequest(`Ù…Ù‚Ø¯Ø§Ø± Ù†Ø§Ù…Ø¹ØªØ¨Ø± Ø¨Ø±Ø§ÛŒ ${err.path ?? 'ÙÛŒÙ„Ø¯'}`);
+  }
+  if (err.code === 11000) {
+    return AppError.conflict('Ù…Ù‚Ø¯Ø§Ø± ØªÚ©Ø±Ø§Ø±ÛŒ Ø§Ø³Øª', { fields: Object.keys(err.keyPattern ?? {}) });
+  }
+
+  return new AppError('Ø®Ø·Ø§ÛŒ Ø¯Ø§Ø®Ù„ÛŒ Ø³Ø±ÙˆØ±', { statusCode: 500, isOperational: false, cause: err });
+}
+
+function notFoundHandler(req, res, next) {
+  next(AppError.notFound(`Ù…Ø³ÛŒØ± ${req.method} ${req.path} ÛŒØ§ÙØª Ù†Ø´Ø¯`));
+}
+
+function errorHandler(err, req, res, next) {
+  if (res.headersSent) return next(err);
+
+  const normalized = normalizeError(err);
+
+  if (normalized.statusCode >= 500) {
+    logger.error({ err: normalized.cause ?? normalized, code: normalized.code }, 'unhandled error');
+  } else {
+    logger.warn({ code: normalized.code, status: normalized.statusCode }, normalized.message);
+  }
+
+  const body = {
+    error: { code: normalized.code, message: normalized.message, requestId: req.id },
+  };
+  if (normalized.details !== undefined) body.error.details = normalized.details;
+  if (!config.isProd && !normalized.isOperational) {
+    body.error.stack = (normalized.cause ?? normalized).stack;
+  }
+
+  res.status(normalized.statusCode).json(body);
+}
+
+module.exports = { normalizeError, notFoundHandler, errorHandler };
+
+
+=== src\middlewares\requestContext.js ===
+'use strict';
+
+const { AsyncLocalStorage } = require('node:async_hooks');
+const crypto = require('node:crypto');
+
+const storage = new AsyncLocalStorage();
+
+const ID_PATTERN = /^[A-Za-z0-9._-]{8,64}$/;
+
+function requestContext(req, res, next) {
+  const incoming = req.get('x-request-id');
+  const requestId = incoming && ID_PATTERN.test(incoming) ? incoming : crypto.randomUUID();
+  req.id = requestId;
+  res.setHeader('X-Request-Id', requestId);
+  storage.run({ requestId }, next);
+}
+
+function getContext() {
+  const store = storage.getStore();
+  return store ? { requestId: store.requestId } : {};
+}
+
+module.exports = { requestContext, getContext };
+
+
+=== src\middlewares\requestLogger.js ===
+'use strict';
+
+const { logger } = require('../helpers/logger');
+
+const IGNORED_PATHS = ['/health', '/health/ready'];
+
+function requestLogger(req, res, next) {
+  if (IGNORED_PATHS.includes(req.path)) return next();
+
+  const start = process.hrtime.bigint();
+  res.on('finish', () => {
+    const durationMs = Math.round((Number(process.hrtime.bigint() - start) / 1e6) * 10) / 10;
+    const level = res.statusCode >= 400 ? 'warn' : 'info';
+    logger[level]({ method: req.method, url: req.originalUrl, status: res.statusCode, durationMs }, 'request');
+  });
+  next();
+}
+
+module.exports = requestLogger;
+
+
+=== src\models\Appointment.js ===
+'use strict';
+
+const mongoose = require('mongoose');
+const { APPOINTMENT_STATUSES, APPOINTMENT_STATUS } = require('../constants/enums');
+
+const { Schema } = mongoose;
+
+const appointmentSchema = new Schema(
+  {
+    shopId: { type: Schema.Types.ObjectId, ref: 'Shop', required: true, immutable: true },
+    barberId: { type: Schema.Types.ObjectId, ref: 'Barber', required: true, immutable: true },
+    serviceId: { type: Schema.Types.ObjectId, ref: 'Service', required: true, immutable: true },
+    customerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, immutable: true },
+    start: { type: Date, required: true, immutable: true },
+    end: { type: Date, required: true, immutable: true },
+    price: { type: Number, required: true, immutable: true },
+    status: { type: String, enum: APPOINTMENT_STATUSES, default: APPOINTMENT_STATUS.BOOKED },
+  },
+  { collection: 'appointments', timestamps: true, versionKey: false },
+);
+
+appointmentSchema.index({ barberId: 1, start: 1 });
+appointmentSchema.index({ shopId: 1, start: 1 });
+appointmentSchema.index({ customerId: 1, start: -1 });
+
+module.exports = mongoose.models.Appointment || mongoose.model('Appointment', appointmentSchema);
+
+
+=== src\models\AuditLog.js ===
+'use strict';
+
+const mongoose = require('mongoose');
+const { ALL_ACTOR_ROLES } = require('../constants/roles');
+
+const { Schema } = mongoose;
+
+const auditLogSchema = new Schema(
+  {
+    actor: {
+      userId: { type: Schema.Types.ObjectId, default: null, immutable: true },
+      role: { type: String, enum: ALL_ACTOR_ROLES, required: true, immutable: true },
+      shopId: { type: Schema.Types.ObjectId, default: null, immutable: true },
+    },
+    action: { type: String, required: true, trim: true, maxlength: 100, immutable: true },
+    entityType: { type: String, required: true, trim: true, maxlength: 60, immutable: true },
+    entityId: { type: Schema.Types.ObjectId, default: null, immutable: true },
+    before: { type: Schema.Types.Mixed, default: null, immutable: true },
+    after: { type: Schema.Types.Mixed, default: null, immutable: true },
+    meta: { type: Schema.Types.Mixed, default: null, immutable: true },
+    requestId: { type: String, default: null, immutable: true },
+    ip: { type: String, default: null, immutable: true },
+    at: { type: Date, default: Date.now, required: true, immutable: true },
+  },
+  { collection: 'auditLogs', versionKey: false, minimize: false },
+);
+
+auditLogSchema.index({ entityType: 1, entityId: 1, at: -1 });
+auditLogSchema.index({ 'actor.userId': 1, at: -1 });
+auditLogSchema.index({ action: 1, at: -1 });
+
+const BLOCKED_QUERY_OPS = [
+  'updateOne',
+  'updateMany',
+  'replaceOne',
+  'findOneAndUpdate',
+  'findOneAndReplace',
+  'findOneAndDelete',
+  'deleteOne',
+  'deleteMany',
+];
+
+function blockMutation() {
+  throw new Error('auditLogs is append-only: update/delete is not allowed');
+}
+
+auditLogSchema.pre(BLOCKED_QUERY_OPS, blockMutation);
+auditLogSchema.pre('deleteOne', { document: true, query: false }, blockMutation);
+auditLogSchema.pre('save', function blockResave() {
+  if (!this.isNew) blockMutation();
+});
+
+module.exports = mongoose.models.AuditLog || mongoose.model('AuditLog', auditLogSchema);
+
+
+=== src\models\Barber.js ===
+'use strict';
+
+const mongoose = require('mongoose');
+
+const { Schema } = mongoose;
+
+const barberSchema = new Schema(
+  {
+    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, immutable: true },
+    shopId: { type: Schema.Types.ObjectId, ref: 'Shop', required: true, immutable: true },
+    isOwner: { type: Boolean, default: false },
+    isActive: { type: Boolean, default: true },
+    displayName: { type: String, trim: true, maxlength: 80, default: '' },
+  },
+  { collection: 'barbers', timestamps: true, versionKey: false },
+);
+
+barberSchema.index({ userId: 1 }, { unique: true, partialFilterExpression: { isActive: true } });
+barberSchema.index({ shopId: 1 }, { unique: true, partialFilterExpression: { isOwner: true, isActive: true }, name: 'one_active_owner_per_shop' });
+barberSchema.index({ shopId: 1, isActive: 1 });
+
+module.exports = mongoose.models.Barber || mongoose.model('Barber', barberSchema);
+
+
+=== src\models\BarberService.js ===
+'use strict';
+
+const mongoose = require('mongoose');
+
+const { Schema } = mongoose;
+
+const barberServiceSchema = new Schema(
+  {
+    barberId: { type: Schema.Types.ObjectId, ref: 'Barber', required: true, immutable: true },
+    shopId: { type: Schema.Types.ObjectId, ref: 'Shop', required: true, immutable: true },
+    serviceId: { type: Schema.Types.ObjectId, ref: 'Service', required: true, immutable: true },
+    price: { type: Number, required: true, min: 0 },
+    durationMinutes: { type: Number, required: true, min: 5, max: 480 },
+    isActive: { type: Boolean, default: true },
+  },
+  { collection: 'barberServices', timestamps: true, versionKey: false },
+);
+
+barberServiceSchema.index({ barberId: 1, serviceId: 1 }, { unique: true });
+
+module.exports = mongoose.models.BarberService || mongoose.model('BarberService', barberServiceSchema);
+
+
+=== src\models\index.js ===
+'use strict';
+
+module.exports = {
+  User: require('./User'),
+  Shop: require('./Shop'),
+  Barber: require('./Barber'),
+  Service: require('./Service'),
+  BarberService: require('./BarberService'),
+  Appointment: require('./Appointment'),
+  AuditLog: require('./AuditLog'),
+};
+
+
+=== src\models\Service.js ===
+'use strict';
+
+const mongoose = require('mongoose');
+
+const { Schema } = mongoose;
+
+const serviceSchema = new Schema(
+  {
+    title: { type: String, required: true, trim: true, minlength: 2, maxlength: 80 },
+    description: { type: String, trim: true, maxlength: 500, default: '' },
+    isActive: { type: Boolean, default: true },
+  },
+  { collection: 'services', timestamps: true, versionKey: false },
+);
+
+serviceSchema.index({ title: 1 }, { unique: true });
+
+module.exports = mongoose.models.Service || mongoose.model('Service', serviceSchema);
+
+
+=== src\models\Shop.js ===
+'use strict';
+
+const mongoose = require('mongoose');
+
+const { Schema } = mongoose;
+
+const shopSchema = new Schema(
+  {
+    name: { type: String, required: true, trim: true, minlength: 2, maxlength: 100 },
+    slug: { type: String, required: true, trim: true, lowercase: true, match: /^[a-z0-9][a-z0-9-]{1,60}$/ },
+    city: { type: String, trim: true, maxlength: 60, default: '' },
+    address: { type: String, trim: true, maxlength: 300, default: '' },
+    phone: { type: String, trim: true, maxlength: 20, default: '' },
+    isActive: { type: Boolean, default: true },
+  },
+  { collection: 'shops', timestamps: true, versionKey: false },
+);
+
+shopSchema.index({ slug: 1 }, { unique: true });
+shopSchema.index({ city: 1, isActive: 1 });
+
+module.exports = mongoose.models.Shop || mongoose.model('Shop', shopSchema);
+
+
+=== src\models\User.js ===
+'use strict';
+
+const mongoose = require('mongoose');
+const { ROLES } = require('../constants/roles');
+
+const { Schema } = mongoose;
+
+const MOBILE_PATTERN = /^09\d{9}$/;
+
+const userSchema = new Schema(
+  {
+    mobile: { type: String, required: true, match: MOBILE_PATTERN, immutable: true },
+    name: { type: String, trim: true, maxlength: 80, default: '' },
+    roles: { type: [{ type: String, enum: Object.values(ROLES) }], default: [ROLES.CUSTOMER] },
+    isActive: { type: Boolean, default: true },
+  },
+  { collection: 'users', timestamps: true, versionKey: false },
+);
+
+userSchema.index({ mobile: 1 }, { unique: true });
+
+module.exports = mongoose.models.User || mongoose.model('User', userSchema);
+module.exports.MOBILE_PATTERN = MOBILE_PATTERN;
+
+
+=== src\routes\appointments.js ===
+'use strict';
+
+const router = require('express').Router();
+const { authenticate } = require('../middlewares/auth');
+const appointmentController = require('../controllers/appointment');
+
+router.post('/', authenticate, appointmentController.create);
+router.get('/', authenticate, appointmentController.listMine);
+router.get('/:id', authenticate, appointmentController.get);
+router.patch('/:id/cancel', authenticate, appointmentController.cancel);
+
+module.exports = router;
+
+
+=== src\routes\auth.js ===
+'use strict';
+
+const router = require('express').Router();
+const authController = require('../controllers/auth');
+const { authenticate } = require('../middlewares/auth');
+
+router.post('/send-otp', authController.sendOtp);
+router.post('/verify', authController.verify);
+router.post('/logout', authController.logout);
+router.get('/me', authenticate, authController.me);
+
+module.exports = router;
+
+
+=== src\routes\health.js ===
+'use strict';
+
+const router = require('express').Router();
+const healthController = require('../controllers/health');
+
+router.get('/', healthController.live);
+router.get('/ready', healthController.ready);
+
+module.exports = router;
+
+
+=== src\routes\index.js ===
+'use strict';
+
+const router = require('express').Router();
+
+router.use('/health', require('./health'));
+router.use('/api/auth', require('./auth'));
+router.use('/api/users', require('./users'));
+router.use('/api/shops', require('./shops'));
+router.use('/api/services', require('./services'));
+router.use('/api/appointments', require('./appointments'));
+
+module.exports = router;
+
+
+=== src\routes\services.js ===
+'use strict';
+
+const router = require('express').Router();
+const { ROLES } = require('../constants/roles');
+const { authenticate, requireRole } = require('../middlewares/auth');
+const serviceController = require('../controllers/service');
+
+const adminOnly = [authenticate, requireRole(ROLES.ADMIN, ROLES.SUPER_ADMIN)];
+
+router.get('/', serviceController.list);
+router.post('/', adminOnly, serviceController.create);
+router.patch('/:id', adminOnly, serviceController.update);
+router.delete('/:id', adminOnly, serviceController.remove);
+
+module.exports = router;
+
+
+=== src\routes\shops.js ===
+'use strict';
+
+const router = require('express').Router();
+const { ROLES } = require('../constants/roles');
+const { authenticate, requireRole, requireShopAccess } = require('../middlewares/auth');
+const shopController = require('../controllers/shop');
+const barberController = require('../controllers/barber');
+const barberServiceController = require('../controllers/barberService');
+const appointmentController = require('../controllers/appointment');
+
+const adminOnly = [authenticate, requireRole(ROLES.ADMIN, ROLES.SUPER_ADMIN)];
+const ownerOrAdmin = [authenticate, requireRole(ROLES.SHOP_OWNER, ROLES.ADMIN, ROLES.SUPER_ADMIN), requireShopAccess()];
+const shopStaff = [authenticate, requireRole(ROLES.BARBER, ROLES.ADMIN, ROLES.SUPER_ADMIN), requireShopAccess()];
+
+router.get('/', shopController.list);
+router.post('/', adminOnly, shopController.create);
+router.get('/:shopId', shopController.get);
+router.patch('/:shopId', ownerOrAdmin, shopController.update);
+router.delete('/:shopId', adminOnly, shopController.remove);
+
+router.get('/:shopId/barbers', barberController.list);
+router.post('/:shopId/barbers', ownerOrAdmin, barberController.create);
+router.patch('/:shopId/barbers/:barberId', ownerOrAdmin, barberController.update);
+router.delete('/:shopId/barbers/:barberId', ownerOrAdmin, barberController.remove);
+
+router.get('/:shopId/barbers/:barberId/services', barberServiceController.list);
+router.put('/:shopId/barbers/:barberId/services/:serviceId', ownerOrAdmin, barberServiceController.set);
+router.delete('/:shopId/barbers/:barberId/services/:serviceId', ownerOrAdmin, barberServiceController.remove);
+
+router.get('/:shopId/appointments', shopStaff, appointmentController.listForShop);
+router.patch('/:shopId/appointments/:id/status', shopStaff, appointmentController.changeStatus);
+
+module.exports = router;
+
+
+=== src\routes\users.js ===
+'use strict';
+
+const router = require('express').Router();
+const { ROLES } = require('../constants/roles');
+const { authenticate, requireRole } = require('../middlewares/auth');
+const userController = require('../controllers/user');
+
+const adminOnly = [authenticate, requireRole(ROLES.ADMIN, ROLES.SUPER_ADMIN)];
+
+router.patch('/me', authenticate, userController.updateMe);
+
+router.get('/', adminOnly, userController.list);
+router.get('/:id', adminOnly, userController.get);
+router.delete('/:id', adminOnly, userController.deactivate);
+
+module.exports = router;
+
+
+=== src\server.js ===
+'use strict';
+
+const { config } = require('./config');
+const { logger } = require('./helpers/logger');
+const { connectMongo, disconnectMongo } = require('./db/mongo');
+const { connectRedis, closeRedis } = require('./db/redis');
+const app = require('./app');
+
+async function main() {
+  await connectMongo();
+  await connectRedis();
+
+  const server = app.listen(config.port, () => {
+    logger.info({ port: config.port, env: config.env }, 'server listening');
+  });
+
+  let shuttingDown = false;
+  async function shutdown(reason, exitCode = 0) {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    logger.info({ reason }, 'shutting down');
+
+    const forceTimer = setTimeout(() => {
+      logger.error('shutdown timed out, forcing exit');
+      process.exit(1);
+    }, config.shutdownTimeoutMs);
+    forceTimer.unref();
+
+    try {
+      await new Promise((resolve, reject) => {
+        server.close((err) => (err ? reject(err) : resolve()));
+        server.closeIdleConnections?.();
+      });
+      await Promise.allSettled([disconnectMongo(), closeRedis()]);
+      process.exit(exitCode);
+    } catch (err) {
+      logger.error({ err }, 'error during shutdown');
+      process.exit(1);
+    }
+  }
+
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('unhandledRejection', (err) => {
+    logger.error({ err }, 'unhandledRejection');
+    shutdown('unhandledRejection', 1);
+  });
+  process.on('uncaughtException', (err) => {
+    logger.error({ err }, 'uncaughtException');
+    shutdown('uncaughtException', 1);
+  });
+}
+
+main().catch((err) => {
+  console.error(JSON.stringify({ level: 'error', msg: 'startup failed', err: err.message }));
+  process.exit(1);
+});
+
+
+=== src\services\appointment.js ===
+'use strict';
+
+const Appointment = require('../models/Appointment');
+const Barber = require('../models/Barber');
+const Shop = require('../models/Shop');
+const Service = require('../models/Service');
+const BarberService = require('../models/BarberService');
+const { APPOINTMENT_STATUS } = require('../constants/enums');
+const { AppError } = require('../helpers/AppError');
+
+const MINUTE = 60 * 1000;
+const DAY = 24 * 60 * MINUTE;
+const MAX_DAYS_AHEAD = 60;
+
+async function getOrThrow(id) {
+  const appointment = await Appointment.findById(id);
+  if (!appointment) throw AppError.notFound('Ù†ÙˆØ¨Øª ÛŒØ§ÙØª Ù†Ø´Ø¯');
+  return appointment;
+}
+
+async function create({ customerId, barberId, serviceId, start }) {
+  const now = Date.now();
+  if (start.getTime() <= now) throw AppError.validation('Ø²Ù…Ø§Ù† Ù†ÙˆØ¨Øª Ø¨Ø§ÛŒØ¯ Ø¯Ø± Ø¢ÛŒÙ†Ø¯Ù‡ Ø¨Ø§Ø´Ø¯');
+  if (start.getTime() > now + MAX_DAYS_AHEAD * DAY) throw AppError.validation(`Ø­Ø¯Ø§Ú©Ø«Ø± ${MAX_DAYS_AHEAD} Ø±ÙˆØ² Ø¬Ù„ÙˆØªØ± Ù…ÛŒâ€ŒØ´ÙˆØ¯ Ù†ÙˆØ¨Øª Ú¯Ø±ÙØª`);
+  if (start.getTime() % (5 * MINUTE) !== 0) throw AppError.validation('Ø³Ø§Ø¹Øª Ù†ÙˆØ¨Øª Ø¨Ø§ÛŒØ¯ Ù…Ø¶Ø±Ø¨ Ûµ Ø¯Ù‚ÛŒÙ‚Ù‡ Ø¨Ø§Ø´Ø¯');
+
+  const barber = await Barber.findOne({ _id: barberId, isActive: true });
+  if (!barber) throw AppError.notFound('Ø¢Ø±Ø§ÛŒØ´Ú¯Ø± ÛŒØ§ÙØª Ù†Ø´Ø¯');
+
+  const shop = await Shop.findOne({ _id: barber.shopId, isActive: true });
+  if (!shop) throw AppError.notFound('Ø¢Ø±Ø§ÛŒØ´Ú¯Ø§Ù‡ ÛŒØ§ÙØª Ù†Ø´Ø¯');
+
+  const service = await Service.findOne({ _id: serviceId, isActive: true });
+  if (!service) throw AppError.notFound('Ø®Ø¯Ù…Øª ÛŒØ§ÙØª Ù†Ø´Ø¯');
+
+  const offer = await BarberService.findOne({ barberId, serviceId, isActive: true });
+  if (!offer) throw AppError.notFound('Ø§ÛŒÙ† Ø¢Ø±Ø§ÛŒØ´Ú¯Ø± Ø§ÛŒÙ† Ø®Ø¯Ù…Øª Ø±Ø§ Ø§Ø±Ø§Ø¦Ù‡ Ù†Ù…ÛŒâ€ŒØ¯Ù‡Ø¯');
+
+  const end = new Date(start.getTime() + offer.durationMinutes * MINUTE);
+
+  const clash = await Appointment.exists({
+    barberId,
+    status: APPOINTMENT_STATUS.BOOKED,
+    start: { $lt: end },
+    end: { $gt: start },
+  });
+  if (clash) throw AppError.conflict('Ø§ÛŒÙ† Ø¨Ø§Ø²Ù‡ Ø²Ù…Ø§Ù†ÛŒ Ù‚Ø¨Ù„Ø§Ù‹ Ø±Ø²Ø±Ùˆ Ø´Ø¯Ù‡ Ø§Ø³Øª', undefined, 'SLOT_TAKEN');
+
+  return Appointment.create({
+    shopId: barber.shopId,
+    barberId,
+    serviceId,
+    customerId,
+    start,
+    end,
+    price: offer.price,
+  });
+}
+
+async function listForCustomer(customerId) {
+  return Appointment.find({ customerId })
+    .sort({ start: -1 })
+    .populate('shopId', 'name')
+    .populate('barberId', 'displayName')
+    .populate('serviceId', 'title');
+}
+
+async function listForShop(shopId, { from, to } = {}) {
+  const filter = { shopId };
+  if (from || to) {
+    filter.start = {};
+    if (from) filter.start.$gte = from;
+    if (to) filter.start.$lt = to;
+  }
+  return Appointment.find(filter)
+    .sort({ start: 1 })
+    .populate('customerId', 'name mobile')
+    .populate('barberId', 'displayName')
+    .populate('serviceId', 'title');
+}
+
+async function changeStatus(appointment, status) {
+  if (appointment.status !== APPOINTMENT_STATUS.BOOKED) {
+    throw AppError.conflict('Ø§ÛŒÙ† Ù†ÙˆØ¨Øª Ø¯ÛŒÚ¯Ø± Ù‚Ø§Ø¨Ù„ ØªØºÛŒÛŒØ± Ù†ÛŒØ³Øª');
+  }
+  appointment.status = status;
+  return appointment.save();
+}
+
+async function cancel(appointment, { byCustomer }) {
+  if (byCustomer && appointment.start.getTime() <= Date.now()) {
+    throw AppError.conflict('Ø²Ù…Ø§Ù† Ø§ÛŒÙ† Ù†ÙˆØ¨Øª Ú¯Ø°Ø´ØªÙ‡ Ø§Ø³Øª Ùˆ Ù‚Ø§Ø¨Ù„ Ù„ØºÙˆ Ù†ÛŒØ³Øª');
+  }
+  return changeStatus(appointment, APPOINTMENT_STATUS.CANCELLED);
+}
+
+module.exports = { getOrThrow, create, listForCustomer, listForShop, changeStatus, cancel };
+
+
+=== src\services\audit.js ===
+'use strict';
+
+const AuditLog = require('../models/AuditLog');
+const { logger } = require('../helpers/logger');
+const { buildEntry } = require('../helpers/auditEntry');
+
+async function record(entry) {
+  const doc = buildEntry(entry);
+  try {
+    return await AuditLog.create(doc);
+  } catch (err) {
+    logger.error({ err, action: doc.action, entityType: doc.entityType }, 'audit write failed');
+    throw err;
+  }
+}
+
+module.exports = { record };
+
+
+=== src\services\barber.js ===
+'use strict';
+
+const Barber = require('../models/Barber');
+const { AppError } = require('../helpers/AppError');
+const userService = require('./user');
+
+async function getInShopOrThrow(shopId, barberId) {
+  const barber = await Barber.findOne({ _id: barberId, shopId });
+  if (!barber) throw AppError.notFound('Ø¢Ø±Ø§ÛŒØ´Ú¯Ø± ÛŒØ§ÙØª Ù†Ø´Ø¯');
+  return barber;
+}
+
+async function listByShop(shopId) {
+  return Barber.find({ shopId, isActive: true }).populate('userId', 'mobile name');
+}
+
+async function add(shopId, { mobile, displayName }) {
+  const { user } = await userService.findOrCreateByMobile(mobile);
+  if (await Barber.exists({ userId: user._id, isActive: true })) {
+    throw AppError.conflict('Ø§ÛŒÙ† Ú©Ø§Ø±Ø¨Ø± Ù‡Ù…â€ŒØ§Ú©Ù†ÙˆÙ† Ø¢Ø±Ø§ÛŒØ´Ú¯Ø± ÛŒÚ© Ø¢Ø±Ø§ÛŒØ´Ú¯Ø§Ù‡ Ø§Ø³Øª');
+  }
+  return Barber.create({ userId: user._id, shopId, displayName });
+}
+
+async function update(barber, changes) {
+  Object.assign(barber, changes);
+  return barber.save();
+}
+
+async function deactivate(barber) {
+  if (barber.isOwner) throw AppError.conflict('Ù…Ø§Ù„Ú© Ø¢Ø±Ø§ÛŒØ´Ú¯Ø§Ù‡ Ø±Ø§ Ù†Ù…ÛŒâ€ŒØ´ÙˆØ¯ Ø­Ø°Ù Ú©Ø±Ø¯');
+  barber.isActive = false;
+  return barber.save();
+}
+
+module.exports = { getInShopOrThrow, listByShop, add, update, deactivate };
+
+
+=== src\services\barberService.js ===
+'use strict';
+
+const BarberService = require('../models/BarberService');
+const Service = require('../models/Service');
+const { AppError } = require('../helpers/AppError');
+
+async function list(barberId) {
+  return BarberService.find({ barberId, isActive: true }).populate('serviceId', 'title');
+}
+
+async function set(barber, serviceId, { price, durationMinutes }) {
+  const service = await Service.findById(serviceId);
+  if (!service || !service.isActive) throw AppError.notFound('Ø®Ø¯Ù…Øª ÛŒØ§ÙØª Ù†Ø´Ø¯');
+
+  return BarberService.findOneAndUpdate(
+    { barberId: barber._id, serviceId },
+    { $set: { price, durationMinutes, isActive: true }, $setOnInsert: { shopId: barber.shopId } },
+    { upsert: true, new: true, runValidators: true },
+  );
+}
+
+async function remove(barberId, serviceId) {
+  const row = await BarberService.findOneAndUpdate({ barberId, serviceId }, { isActive: false }, { new: true });
+  if (!row) throw AppError.notFound('Ø§ÛŒÙ† Ø®Ø¯Ù…Øª Ø¨Ø±Ø§ÛŒ Ø¢Ø±Ø§ÛŒØ´Ú¯Ø± Ø«Ø¨Øª Ù†Ø´Ø¯Ù‡ Ø§Ø³Øª');
+  return row;
+}
+
+module.exports = { list, set, remove };
+
+
+=== src\services\otp.js ===
+'use strict';
+
+const crypto = require('node:crypto');
+const { config } = require('../config');
+const { redis } = require('../db/redis');
+const { AppError } = require('../helpers/AppError');
+const sms = require('./sms');
+
+const CODE_TTL_SECONDS = 120;
+const COOLDOWN_SECONDS = 60;
+const MAX_TRIES = 5;
+
+const keys = (mobile) => ({
+  code: `otp:code:${mobile}`,
+  tries: `otp:tries:${mobile}`,
+  cooldown: `otp:cooldown:${mobile}`,
+});
+
+const hash = (code) => crypto.createHash('sha256').update(String(code)).digest();
+
+const generateCode = () => config.devOtpCode ?? String(crypto.randomInt(10000, 100000));
+
+async function send(mobile) {
+  const k = keys(mobile);
+
+  const acquired = await redis.set(k.cooldown, '1', 'EX', COOLDOWN_SECONDS, 'NX');
+  if (!acquired) {
+    const wait = Math.max(await redis.ttl(k.cooldown), 1);
+    throw AppError.tooManyRequests(`Ù„Ø·ÙØ§Ù‹ ${wait} Ø«Ø§Ù†ÛŒÙ‡ Ø¯ÛŒÚ¯Ø± Ø¯ÙˆØ¨Ø§Ø±Ù‡ ØªÙ„Ø§Ø´ Ú©Ù†ÛŒØ¯`);
+  }
+
+  const code = generateCode();
+  await redis.set(k.code, hash(code).toString('hex'), 'EX', CODE_TTL_SECONDS);
+  await redis.del(k.tries);
+
+  try {
+    await sms.sendOtp(mobile, code);
+  } catch (err) {
+    await redis.del(k.code, k.cooldown);
+    throw new AppError('Ø§Ø±Ø³Ø§Ù„ Ù¾ÛŒØ§Ù…Ú© Ù†Ø§Ù…ÙˆÙÙ‚ Ø¨ÙˆØ¯', { statusCode: 502, code: 'SMS_FAILED', cause: err });
+  }
+  return { expiresInSeconds: CODE_TTL_SECONDS };
+}
+
+async function verify(mobile, code) {
+  const k = keys(mobile);
+
+  const tries = await redis.incr(k.tries);
+  if (tries === 1) await redis.expire(k.tries, CODE_TTL_SECONDS);
+  if (tries > MAX_TRIES) {
+    await redis.del(k.code);
+    throw AppError.tooManyRequests('ØªØ¹Ø¯Ø§Ø¯ ØªÙ„Ø§Ø´â€ŒÙ‡Ø§ Ø²ÛŒØ§Ø¯ Ø¨ÙˆØ¯Ø› Ú©Ø¯ Ø¬Ø¯ÛŒØ¯ Ø¨Ú¯ÛŒØ±ÛŒØ¯');
+  }
+
+  const stored = await redis.get(k.code);
+  if (!stored) throw AppError.badRequest('Ú©Ø¯ Ù…Ù†Ù‚Ø¶ÛŒ Ø´Ø¯Ù‡ ÛŒØ§ Ø¯Ø±Ø®ÙˆØ§Ø³Øª Ù†Ø´Ø¯Ù‡ Ø§Ø³Øª');
+
+  if (!crypto.timingSafeEqual(Buffer.from(stored, 'hex'), hash(code))) {
+    throw AppError.badRequest('Ú©Ø¯ Ù†Ø§Ø¯Ø±Ø³Øª Ø§Ø³Øª');
+  }
+  await redis.del(k.code, k.tries);
+}
+
+module.exports = { send, verify, CODE_TTL_SECONDS, COOLDOWN_SECONDS, MAX_TRIES };
+
+
+=== src\services\service.js ===
+'use strict';
+
+const Service = require('../models/Service');
+const { AppError } = require('../helpers/AppError');
+
+const DUPLICATE_KEY = 11000;
+
+async function getOrThrow(id) {
+  const service = await Service.findById(id);
+  if (!service) throw AppError.notFound('Ø®Ø¯Ù…Øª ÛŒØ§ÙØª Ù†Ø´Ø¯');
+  return service;
+}
+
+async function list({ includeInactive = false } = {}) {
+  return Service.find(includeInactive ? {} : { isActive: true }).sort({ title: 1 });
+}
+
+async function create({ title, description }) {
+  try {
+    return await Service.create({ title, description });
+  } catch (err) {
+    if (err.code === DUPLICATE_KEY) throw AppError.conflict('Ø§ÛŒÙ† Ø®Ø¯Ù…Øª Ù‚Ø¨Ù„Ø§Ù‹ ØªØ¹Ø±ÛŒÙ Ø´Ø¯Ù‡ Ø§Ø³Øª');
+    throw err;
+  }
+}
+
+async function update(service, changes) {
+  Object.assign(service, changes);
+  return service.save();
+}
+
+async function deactivate(service) {
+  service.isActive = false;
+  return service.save();
+}
+
+module.exports = { getOrThrow, list, create, update, deactivate };
+
+
+=== src\services\session.js ===
+'use strict';
+
+const crypto = require('node:crypto');
+const { config } = require('../config');
+const { redis } = require('../db/redis');
+
+const keyOf = (token) => `session:${crypto.createHash('sha256').update(token).digest('hex')}`;
+
+const ttlSeconds = () => config.sessionTtlDays * 24 * 60 * 60;
+
+async function create(userId) {
+  const token = crypto.randomBytes(32).toString('hex');
+  await redis.set(keyOf(token), String(userId), 'EX', ttlSeconds());
+  return token;
+}
+
+async function getUserId(token) {
+  if (typeof token !== 'string' || token === '') return null;
+  return redis.get(keyOf(token));
+}
+
+async function destroy(token) {
+  if (typeof token === 'string' && token !== '') await redis.del(keyOf(token));
+}
+
+module.exports = { create, getUserId, destroy, ttlSeconds };
+
+
+=== src\services\shop.js ===
+'use strict';
+
+const Shop = require('../models/Shop');
+const Barber = require('../models/Barber');
+const { AppError } = require('../helpers/AppError');
+const userService = require('./user');
+
+const DUPLICATE_KEY = 11000;
+
+async function getOrThrow(shopId) {
+  const shop = await Shop.findById(shopId);
+  if (!shop) throw AppError.notFound('Ø¢Ø±Ø§ÛŒØ´Ú¯Ø§Ù‡ ÛŒØ§ÙØª Ù†Ø´Ø¯');
+  return shop;
+}
+
+async function create({ name, slug, city, address, phone, ownerMobile, ownerName }) {
+  const { user: owner } = await userService.findOrCreateByMobile(ownerMobile);
+  if (await Barber.exists({ userId: owner._id, isActive: true })) {
+    throw AppError.conflict('Ø§ÛŒÙ† Ú©Ø§Ø±Ø¨Ø± Ù‡Ù…â€ŒØ§Ú©Ù†ÙˆÙ† Ø¯Ø± ÛŒÚ© Ø¢Ø±Ø§ÛŒØ´Ú¯Ø§Ù‡ Ø¢Ø±Ø§ÛŒØ´Ú¯Ø± Ø§Ø³Øª');
+  }
+  if (!owner.name) await userService.updateName(owner, ownerName);
+
+  let shop;
+  try {
+    shop = await Shop.create({ name, slug, city, address, phone });
+  } catch (err) {
+    if (err.code === DUPLICATE_KEY) throw AppError.conflict('Ø§ÛŒÙ† Ù†Ø´Ø§Ù†Ù‡ (slug) Ù‚Ø¨Ù„Ø§Ù‹ Ø§Ø³ØªÙØ§Ø¯Ù‡ Ø´Ø¯Ù‡ Ø§Ø³Øª');
+    throw err;
+  }
+
+  try {
+    const barber = await Barber.create({ userId: owner._id, shopId: shop._id, isOwner: true, displayName: ownerName });
+    return { shop, barber };
+  } catch (err) {
+    await Shop.deleteOne({ _id: shop._id });
+    throw err;
+  }
+}
+
+async function list({ city, page, limit }) {
+  const filter = { isActive: true };
+  if (city) filter.city = city;
+  const [items, total] = await Promise.all([
+    Shop.find(filter).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit),
+    Shop.countDocuments(filter),
+  ]);
+  return { items, total, page, limit };
+}
+
+async function update(shop, changes) {
+  Object.assign(shop, changes);
+  return shop.save();
+}
+
+async function deactivate(shop) {
+  shop.isActive = false;
+  return shop.save();
+}
+
+module.exports = { getOrThrow, create, list, update, deactivate };
+
+
+=== src\services\sms.js ===
+'use strict';
+
+const { config } = require('../config');
+const { logger } = require('../helpers/logger');
+
+let api;
+function getApi() {
+  if (!api) {
+    const Kavenegar = require('kavenegar');
+    api = Kavenegar.KavenegarApi({ apikey: process.env.KAVENEGAR_API_KEY });
+  }
+  return api;
+}
+
+function send({ receptor, message }) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('SMS provider timeout')), 10000);
+    getApi().Send({ message, sender: process.env.SMS_SENDER, receptor }, (response, status, text) => {
+      clearTimeout(timer);
+      if (status === 200) return resolve(response);
+      const err = new Error(`SMS provider error (status ${status})`);
+      err.providerMessage = text;
+      return reject(err);
+    });
+  });
+}
+
+async function sendText(mobile, message) {
+  if (!config.isProd && process.env.SMS_ENABLED !== 'true') {
+    logger.info({ mobile, message }, 'dev mode: sms not sent');
+    return;
+  }
+  try {
+    await send({ receptor: mobile, message });
+  } catch (err) {
+    logger.error({ mobile, err: err.message, providerMessage: err.providerMessage }, 'sms send failed');
+    throw err;
+  }
+}
+
+async function sendOtp(mobile, code) {
+  if (!config.isProd && process.env.SMS_ENABLED !== 'true') {
+    logger.info({ mobile }, 'dev mode: sms not sent, use the fixed DEV_OTP_CODE');
+    return;
+  }
+  await sendText(mobile, `Ø³Ø§Ù…Ø§Ù†Ù‡ Ù†ÙˆØ¨Øªâ€ŒØ¯Ù‡ÛŒ Ø¢Ø±Ø§ÛŒØ´Ú¯Ø§Ù‡\nÚ©Ø¯ ØªØ§ÛŒÛŒØ¯: ${code}`);
+}
+
+module.exports = { sendOtp, sendText };
+
+
+=== src\services\user.js ===
+'use strict';
+
+const User = require('../models/User');
+const { AppError } = require('../helpers/AppError');
+
+const DUPLICATE_KEY = 11000;
+
+async function findOrCreateByMobile(mobile) {
+  const existing = await User.findOne({ mobile });
+  if (existing) return { user: existing, isNew: false };
+
+  try {
+    return { user: await User.create({ mobile }), isNew: true };
+  } catch (err) {
+    if (err.code !== DUPLICATE_KEY) throw err;
+    return { user: await User.findOne({ mobile }), isNew: false };
+  }
+}
+
+async function getOrThrow(id) {
+  const user = await User.findById(id);
+  if (!user) throw AppError.notFound('Ú©Ø§Ø±Ø¨Ø± ÛŒØ§ÙØª Ù†Ø´Ø¯');
+  return user;
+}
+
+async function list({ page, limit }) {
+  const [items, total] = await Promise.all([
+    User.find().sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit),
+    User.countDocuments(),
+  ]);
+  return { items, total, page, limit };
+}
+
+async function updateName(user, name) {
+  user.name = name;
+  return user.save();
+}
+
+async function setActive(user, isActive) {
+  user.isActive = isActive;
+  return user.save();
+}
+
+module.exports = { findOrCreateByMobile, getOrThrow, list, updateName, setActive };
+
+
+=== test\component\appointment.test.js ===
+'use strict';
+
+const assert = require('node:assert/strict');
+const { stubModule } = require('../helpers/fakes');
+
+const appointments = [];
+stubModule('models/Appointment.js', {
+  exists: async (f) =>
+    appointments.find((a) => a.barberId === f.barberId && a.status === f.status && a.start < f.start.$lt && a.end > f.end.$gt) ?? null,
+  create: async (doc) => {
+    const row = { _id: `a${appointments.length + 1}`, status: 'booked', ...doc };
+    appointments.push(row);
+    return row;
+  },
+});
+stubModule('models/Barber.js', { findOne: async ({ _id }) => (_id === 'b1' ? { _id: 'b1', shopId: 's1' } : null) });
+stubModule('models/Shop.js', { findOne: async ({ _id }) => (_id === 's1' ? { _id: 's1' } : null) });
+stubModule('models/Service.js', { findOne: async ({ _id }) => (_id === 'svc1' || _id === 'other' ? { _id } : null) });
+stubModule('models/BarberService.js', {
+  findOne: async ({ barberId, serviceId }) => (barberId === 'b1' && serviceId === 'svc1' ? { price: 100000, durationMinutes: 30 } : null),
+});
+
+const appointmentService = require('../../src/services/appointment');
+
+const GRID = 5 * 60 * 1000;
+const inHours = (h) => new Date(Math.ceil((Date.now() + h * 3600 * 1000) / GRID) * GRID);
+
+describe('Ø³Ø±ÙˆÛŒØ³ Ù†ÙˆØ¨Øª (Ù†Ø³Ø®Ù‡ Ø³Ø§Ø¯Ù‡)', () => {
+  it('Ù†ÙˆØ¨Øª Ø³Ø§Ø®ØªÙ‡ Ù…ÛŒâ€ŒØ´ÙˆØ¯Ø› Ù¾Ø§ÛŒØ§Ù† = Ø´Ø±ÙˆØ¹ + Ù…Ø¯Øª Ø®Ø¯Ù…Øª Ùˆ Ù‚ÛŒÙ…Øª Ø§Ø² Ø®Ø¯Ù…Øª Ø¢Ø±Ø§ÛŒØ´Ú¯Ø± Ú©Ù¾ÛŒ Ù…ÛŒâ€ŒØ´ÙˆØ¯', async () => {
+    const start = inHours(24);
+    const a = await appointmentService.create({ customerId: 'u1', barberId: 'b1', serviceId: 'svc1', start });
+    assert.equal(a.end.getTime() - start.getTime(), 30 * 60 * 1000);
+    assert.equal(a.price, 100000);
+    assert.equal(a.shopId, 's1');
+  });
+
+  it('Ø¨Ø§Ø²Ù‡â€ŒÛŒ Ù‡Ù…â€ŒÙ¾ÙˆØ´Ø§Ù† Ø±Ø¯ Ù…ÛŒâ€ŒØ´ÙˆØ¯ (Û´Û°Û¹) ÙˆÙ„ÛŒ Ø¨Ø§Ø²Ù‡â€ŒÛŒ Ù¾Ø´Øªâ€ŒØ³Ø±Ù‡Ù… Ù…Ø¬Ø§Ø² Ø§Ø³Øª', async () => {
+    const start = inHours(48);
+    await appointmentService.create({ customerId: 'u1', barberId: 'b1', serviceId: 'svc1', start });
+
+    const overlap = new Date(start.getTime() + 10 * 60 * 1000);
+    await assert.rejects(
+      appointmentService.create({ customerId: 'u2', barberId: 'b1', serviceId: 'svc1', start: overlap }),
+      (e) => e.statusCode === 409 && e.code === 'SLOT_TAKEN',
+    );
+
+    const right = new Date(start.getTime() + 30 * 60 * 1000);
+    await appointmentService.create({ customerId: 'u2', barberId: 'b1', serviceId: 'svc1', start: right });
+  });
+
+  it('Ø²Ù…Ø§Ù† Ú¯Ø°Ø´ØªÙ‡ØŒ Ø¢Ø±Ø§ÛŒØ´Ú¯Ø± Ù†Ø§Ù…ÙˆØ¬ÙˆØ¯ Ùˆ Ø®Ø¯Ù…ØªÙ Ø§Ø±Ø§Ø¦Ù‡â€ŒÙ†Ø´Ø¯Ù‡ Ø±Ø¯ Ù…ÛŒâ€ŒØ´ÙˆÙ†Ø¯', async () => {
+    await assert.rejects(appointmentService.create({ customerId: 'u1', barberId: 'b1', serviceId: 'svc1', start: inHours(-1) }), (e) => e.statusCode === 422);
+    await assert.rejects(appointmentService.create({ customerId: 'u1', barberId: 'nope', serviceId: 'svc1', start: inHours(5) }), (e) => e.statusCode === 404);
+    await assert.rejects(appointmentService.create({ customerId: 'u1', barberId: 'b1', serviceId: 'other', start: inHours(5) }), (e) => e.statusCode === 404);
+  });
+
+  it('ÙÙ‚Ø· Ù†ÙˆØ¨Øª Â«Ø±Ø²Ø±Ùˆ Ø´Ø¯Ù‡Â» Ù‚Ø§Ø¨Ù„ ØªØºÛŒÛŒØ± ÙˆØ¶Ø¹ÛŒØª Ø§Ø³Øª', async () => {
+    const a = { status: 'booked', save: async function save() { return this; } };
+    await appointmentService.changeStatus(a, 'cancelled');
+    assert.equal(a.status, 'cancelled');
+    await assert.rejects(appointmentService.changeStatus(a, 'completed'), (e) => e.statusCode === 409);
+  });
+
+  it('Ø³Ø§Ø¹Øª ØºÛŒØ± Ù…Ø¶Ø±Ø¨ Ûµ Ø¯Ù‚ÛŒÙ‚Ù‡ Ùˆ Ø¨ÛŒØ´ Ø§Ø² Û¶Û° Ø±ÙˆØ² Ø¨Ø¹Ø¯ Ø±Ø¯ Ù…ÛŒâ€ŒØ´ÙˆØ¯', async () => {
+    const off = new Date(inHours(30).getTime() + 60 * 1000);
+    await assert.rejects(appointmentService.create({ customerId: 'u1', barberId: 'b1', serviceId: 'svc1', start: off }), (e) => e.statusCode === 422);
+    await assert.rejects(appointmentService.create({ customerId: 'u1', barberId: 'b1', serviceId: 'svc1', start: inHours(24 * 61) }), (e) => e.statusCode === 422);
+  });
+
+  it('Ù„ØºÙˆ ØªÙˆØ³Ø· Ù…Ø´ØªØ±ÛŒ Ø¨Ø¹Ø¯ Ø§Ø² Ø´Ø±ÙˆØ¹ Ù†ÙˆØ¨Øª Ù…Ù…Ú©Ù† Ù†ÛŒØ³Øª ÙˆÙ„ÛŒ Ú©Ø§Ø±Ú©Ù†Ø§Ù† Ù…ÛŒâ€ŒØªÙˆØ§Ù†Ù†Ø¯', async () => {
+    const past = () => ({ start: new Date(Date.now() - 1000), status: 'booked', save: async function save() { return this; } });
+    await assert.rejects(appointmentService.cancel(past(), { byCustomer: true }), (e) => e.statusCode === 409);
+    const a = past();
+    await appointmentService.cancel(a, { byCustomer: false });
+    assert.equal(a.status, 'cancelled');
+  });
+});
+
+
+=== test\component\audit.test.js ===
+'use strict';
+
+const assert = require('node:assert/strict');
+const { mock } = require('node:test');
+const { ROLES, SYSTEM_ACTOR } = require('../../src/constants/roles');
+
+const valid = () => ({
+  actor: { userId: 'u1', role: ROLES.BARBER, shopId: 's1' },
+  action: 'appointment.start',
+  entityType: 'appointments',
+  entityId: 'a1',
+});
+
+let hasMongoose = true;
+try {
+  require.resolve('mongoose');
+} catch {
+  hasMongoose = false;
+}
+const itM = hasMongoose ? it : it.skip;
+
+function loadAudit() {
+  const { mockLogger } = require('../helpers/fakes');
+  const logger = mockLogger();
+  const AuditLog = require('../../src/models/AuditLog');
+  const auditService = require('../../src/services/audit');
+  const attachAudit = require('../../src/middlewares/audit');
+  return { logger, AuditLog, auditService, attachAudit };
+}
+
+describe('Ø³Ø±ÙˆÛŒØ³ Ùˆ middleware Ø«Ø¨Øª Ù„Ø§Ú¯', () => {
+  afterEach(() => mock.restoreAll());
+
+  itM('record Ø³Ù†Ø¯ Ø³Ø§Ø®ØªÙ‡â€ŒØ´Ø¯Ù‡ Ø±Ø§ Ø¨Ù‡ Ù…Ø¯Ù„ Ù…ÛŒâ€ŒØ¯Ù‡Ø¯', async () => {
+    const { AuditLog, auditService } = loadAudit();
+    const create = mock.method(AuditLog, 'create', async (d) => ({ _id: 'x', ...d }));
+    const out = await auditService.record(valid());
+    assert.equal(create.mock.callCount(), 1);
+    assert.equal(create.mock.calls[0].arguments[0].action, 'appointment.start');
+    assert.equal(out._id, 'x');
+  });
+
+  itM('Ø´Ú©Ø³Øª Ù†ÙˆØ´ØªÙ† Ù„Ø§Ú¯ Ù…ÛŒâ€ŒØ´ÙˆØ¯ Ùˆ Ø®Ø·Ø§ Ø¯ÙˆØ¨Ø§Ø±Ù‡ Ù¾Ø±ØªØ§Ø¨ Ù…ÛŒâ€ŒØ´ÙˆØ¯', async () => {
+    const { logger, AuditLog, auditService } = loadAudit();
+    mock.method(AuditLog, 'create', async () => Promise.reject(new Error('db down')));
+    await assert.rejects(auditService.record(valid()), /db down/);
+    assert.equal(logger.calls[0].level, 'error');
+  });
+
+  itM('record ÙˆØ±ÙˆØ¯ÛŒ Ù†Ø§Ù…Ø¹ØªØ¨Ø± Ø±Ø§ Ù‚Ø¨Ù„ Ø§Ø² Ø±Ø³ÛŒØ¯Ù† Ø¨Ù‡ Ù…Ø¯Ù„ Ø±Ø¯ Ù…ÛŒâ€ŒÚ©Ù†Ø¯', async () => {
+    const { AuditLog, auditService } = loadAudit();
+    const create = mock.method(AuditLog, 'create', async () => ({}));
+    await assert.rejects(auditService.record({ action: 'x' }), TypeError);
+    assert.equal(create.mock.callCount(), 0);
+  });
+
+  itM('middleware: req.audit Ø§Ø² req.auth Ùˆ req.id Ùˆ req.ip Ù¾Ø± Ù…ÛŒâ€ŒÚ©Ù†Ø¯', async () => {
+    const { AuditLog, attachAudit } = loadAudit();
+    const create = mock.method(AuditLog, 'create', async (d) => d);
+    const req = { id: 'rid-1', ip: '9.9.9.9', auth: { userId: 'u9', role: ROLES.ADMIN, shopId: null } };
+    attachAudit(req, {}, () => {});
+    await req.audit({ action: 'service.approve', entityType: 'serviceRequests', entityId: 'sr1' });
+    const saved = create.mock.calls[0].arguments[0];
+    assert.equal(saved.actor.userId, 'u9');
+    assert.equal(saved.actor.role, 'admin');
+    assert.equal(saved.requestId, 'rid-1');
+    assert.equal(saved.ip, '9.9.9.9');
+  });
+
+  itM('middleware: actor ØµØ±ÛŒØ­ Ø¨Ø± req.auth ØºÙ„Ø¨Ù‡ Ù…ÛŒâ€ŒÚ©Ù†Ø¯', async () => {
+    const { AuditLog, attachAudit } = loadAudit();
+    const create = mock.method(AuditLog, 'create', async (d) => d);
+    const req = { id: 'r', auth: { userId: 'u1', role: ROLES.CUSTOMER } };
+    attachAudit(req, {}, () => {});
+    await req.audit({ actor: { role: SYSTEM_ACTOR }, action: 'a', entityType: 'b' });
+    assert.equal(create.mock.calls[0].arguments[0].actor.role, 'system');
+  });
+});
+
+
+=== test\component\auth.test.js ===
+'use strict';
+
+const assert = require('node:assert/strict');
+const { createFakeRes, createFakeReq, mockLogger, createFakeRedis, stubModule } = require('../helpers/fakes');
+
+const redis = createFakeRedis();
+stubModule('db/redis.js', { redis });
+
+const users = new Map();
+const barbers = [];
+let nextId = 1;
+const User = {
+  findOne: async (filter) => (filter.mobile ? users.get(filter.mobile) : [...users.values()].find((u) => u.referralCode === filter.referralCode && u.isActive === filter.isActive)) ?? null,
+  findById: async (id) => [...users.values()].find((u) => u._id === id) ?? null,
+  create: async ({ mobile, referredBy }) => {
+    const user = { _id: `u${nextId++}`, mobile, name: '', roles: ['customer'], isActive: true, referralCode: `CODE${nextId}`, referredBy };
+    users.set(mobile, user);
+    return user;
+  },
+};
+const Barber = { findOne: async ({ userId }) => barbers.find((b) => b.userId === userId && b.isActive) ?? null };
+stubModule('models/User.js', User);
+stubModule('models/Barber.js', Barber);
+
+mockLogger();
+const otp = require('../../src/services/otp');
+const session = require('../../src/services/session');
+const authController = require('../../src/controllers/auth');
+const { authenticate, optionalAuthenticate, requireRole, requireShopAccess } = require('../../src/middlewares/auth');
+const { AppError } = require('../../src/helpers/AppError');
+
+const MOBILE = '09121234567';
+const audits = [];
+const reqWith = (body, extra = {}) => createFakeReq({ body, audit: async (e) => audits.push(e), cookies: {}, ...extra });
+
+describe('Ø§Ø­Ø±Ø§Ø² Ù‡ÙˆÛŒØª (OTPØŒ Ù†Ø´Ø³ØªØŒ Ù†Ù‚Ø´â€ŒÙ‡Ø§)', () => {
+  beforeEach(() => {
+    redis.store.clear();
+    redis.now = 0;
+    users.clear();
+    barbers.length = 0;
+    audits.length = 0;
+  });
+
+  it('send-otp: Ú©Ø¯ Ø³Ø§Ø®ØªÙ‡ Ù…ÛŒâ€ŒØ´ÙˆØ¯ Ùˆ ÙØ§ØµÙ„Ù‡ Û¶Û° Ø«Ø§Ù†ÛŒÙ‡â€ŒØ§ÛŒ Ø¨ÛŒÙ† Ø¯Ø±Ø®ÙˆØ§Ø³Øªâ€ŒÙ‡Ø§ Ø±Ø¹Ø§ÛŒØª Ù…ÛŒâ€ŒØ´ÙˆØ¯', async () => {
+    const res = createFakeRes();
+    await authController.sendOtp(reqWith({ mobile: 'Û°Û¹Û±Û²Û±Û²Û³Û´ÛµÛ¶Û·' }), res);
+    assert.equal(res.body.expiresInSeconds, 120);
+
+    await assert.rejects(otp.send(MOBILE), (e) => e.statusCode === 429);
+    redis.now = 61;
+    await otp.send(MOBILE);
+  });
+
+  it('send-otp: Ù…ÙˆØ¨Ø§ÛŒÙ„ Ù†Ø§Ù…Ø¹ØªØ¨Ø± Û´Û²Û² Ù…ÛŒâ€ŒØ¯Ù‡Ø¯', async () => {
+    await assert.rejects(authController.sendOtp(reqWith({ mobile: '123' }), createFakeRes()), (e) => e.statusCode === 422);
+  });
+
+  it('Ú©Ø¯ Ø®Ø§Ù… Ø¯Ø± Ø±Ø¯ÛŒØ³ Ø°Ø®ÛŒØ±Ù‡ Ù†Ù…ÛŒâ€ŒØ´ÙˆØ¯', async () => {
+    await otp.send(MOBILE);
+    const stored = await redis.get(`otp:code:${MOBILE}`);
+    assert.notEqual(stored, '12345');
+    assert.match(stored, /^[0-9a-f]{64}$/);
+  });
+
+  it('verify: Ú©Ø¯ Ø¯Ø±Ø³Øª ÛŒÚ©â€ŒØ¨Ø§Ø± Ù…ØµØ±Ù Ø§Ø³Øª', async () => {
+    await otp.send(MOBILE);
+    await otp.verify(MOBILE, '12345');
+    await assert.rejects(otp.verify(MOBILE, '12345'), (e) => e.code === 'BAD_REQUEST');
+  });
+
+  it('verify: Ú©Ø¯ Ù…Ù†Ù‚Ø¶ÛŒâ€ŒØ´Ø¯Ù‡ Ø¨Ø¹Ø¯ Ø§Ø² Û±Û²Û° Ø«Ø§Ù†ÛŒÙ‡ Ø±Ø¯ Ù…ÛŒâ€ŒØ´ÙˆØ¯', async () => {
+    await otp.send(MOBILE);
+    redis.now = 121;
+    await assert.rejects(otp.verify(MOBILE, '12345'), (e) => /Ù…Ù†Ù‚Ø¶ÛŒ/.test(e.message));
+  });
+
+  it('verify: Ø¨Ø¹Ø¯ Ø§Ø² Ûµ Ø­Ø¯Ø³ Ù†Ø§Ø¯Ø±Ø³Øª Ø­ØªÛŒ Ú©Ø¯ Ø¯Ø±Ø³Øª Ù‡Ù… Ø±Ø¯ Ù…ÛŒâ€ŒØ´ÙˆØ¯', async () => {
+    await otp.send(MOBILE);
+    for (let i = 0; i < 5; i += 1) await assert.rejects(otp.verify(MOBILE, '00000'), (e) => e.statusCode === 400);
+    await assert.rejects(otp.verify(MOBILE, '12345'), (e) => e.statusCode === 429);
+  });
+
+  it('verify: Ú©Ø§Ø±Ø¨Ø± Ø¬Ø¯ÛŒØ¯ Ø³Ø§Ø®ØªÙ‡ØŒ Ø«Ø¨Øª Ø¯Ø± auditLogsØŒ Ùˆ Ú©ÙˆÚ©ÛŒ httpOnly Ú¯Ø°Ø§Ø´ØªÙ‡ Ù…ÛŒâ€ŒØ´ÙˆØ¯', async () => {
+    await otp.send(MOBILE);
+    const res = createFakeRes();
+    await authController.verify(reqWith({ mobile: MOBILE, code: 'Û±Û²Û³Û´Ûµ' }), res);
+
+    assert.equal(res.body.isNew, true);
+    assert.equal(res.cookies.token.options.httpOnly, true);
+    assert.equal(res.cookies.token.options.sameSite, 'lax');
+    assert.equal(audits[0].action, 'user.register');
+    assert.equal(audits[0].actor.role, 'customer');
+  });
+
+  it('verify: ÙˆØ±ÙˆØ¯ Ø¯ÙˆÙ… Ú©Ø§Ø±Ø¨Ø± Ø±Ø§ Ø¯ÙˆØ¨Ø§Ø±Ù‡ Ù†Ù…ÛŒâ€ŒØ³Ø§Ø²Ø¯', async () => {
+    for (let i = 0; i < 2; i += 1) {
+      redis.now += 100;
+      await otp.send(MOBILE);
+      const res = createFakeRes();
+      await authController.verify(reqWith({ mobile: MOBILE, code: '12345' }), res);
+      assert.equal(res.body.isNew, i === 0);
+    }
+    assert.equal(users.size, 1);
+    assert.equal(audits.length, 1);
+  });
+
+  it('verify: Ú©Ø¯ Ø¨Ø§ ÙØ±Ù…Øª Ù†Ø§Ø¯Ø±Ø³Øª Û´Û²Û² Ùˆ Ú©Ø§Ø±Ø¨Ø± ØºÛŒØ±ÙØ¹Ø§Ù„ Û´Û°Û³', async () => {
+    await assert.rejects(authController.verify(reqWith({ mobile: MOBILE, code: '12' }), createFakeRes()), (e) => e.statusCode === 422);
+
+    await otp.send(MOBILE);
+    await User.create({ mobile: MOBILE });
+    users.get(MOBILE).isActive = false;
+    await assert.rejects(authController.verify(reqWith({ mobile: MOBILE, code: '12345' }), createFakeRes()), (e) => e.statusCode === 403);
+  });
+
+  async function login(mobile = MOBILE) {
+    redis.now += 100;
+    await otp.send(mobile);
+    const res = createFakeRes();
+    await authController.verify(reqWith({ mobile, code: '12345' }), res);
+    return res.cookies.token.value;
+  }
+
+  it('Ù†Ø´Ø³Øª: ØªÙˆÚ©Ù† Ù‡Ø´â€ŒØ´Ø¯Ù‡ Ø°Ø®ÛŒØ±Ù‡ Ù…ÛŒâ€ŒØ´ÙˆØ¯ Ùˆ Ø¨Ø§ logout Ø§Ø² Ø¨ÛŒÙ† Ù…ÛŒâ€ŒØ±ÙˆØ¯', async () => {
+    const token = await login();
+    assert.equal([...redis.store.keys()].some((k) => k.includes(token)), false);
+
+    const res = createFakeRes();
+    await authController.logout(reqWith({}, { cookies: { token } }), res);
+    assert.equal(await session.getUserId(token), null);
+    assert.deepEqual(res.clearedCookies, ['token']);
+  });
+
+  it('authenticate: Ø¨Ø¯ÙˆÙ† Ú©ÙˆÚ©ÛŒ ÛŒØ§ Ø¨Ø§ ØªÙˆÚ©Ù† Ø§Ø´ØªØ¨Ø§Ù‡ Û´Û°Û±', async () => {
+    await assert.rejects(authenticate(reqWith({}), {}, () => {}), (e) => e.statusCode === 401);
+    await assert.rejects(authenticate(reqWith({}, { cookies: { token: 'fake' } }), {}, () => {}), (e) => e.statusCode === 401);
+  });
+
+  it('authenticate: req.auth Ø¨Ø±Ø§ÛŒ Ù…Ø´ØªØ±ÛŒ Ùˆ Ø¨Ø±Ø§ÛŒ Ù…Ø§Ù„Ú© Ø¯Ø±Ø³Øª Ù¾Ø± Ù…ÛŒâ€ŒØ´ÙˆØ¯', async () => {
+    const token = await login();
+    const req = reqWith({}, { cookies: { token } });
+    await authenticate(req, {}, () => {});
+    assert.equal(req.auth.role, 'customer');
+    assert.equal(req.auth.shopId, null);
+
+    barbers.push({ _id: 'b1', userId: users.get(MOBILE)._id, shopId: 's1', isOwner: true, isActive: true });
+    const req2 = reqWith({}, { cookies: { token } });
+    await authenticate(req2, {}, () => {});
+    assert.equal(req2.auth.role, 'shopOwner');
+    assert.equal(req2.auth.shopId, 's1');
+    assert.ok(req2.auth.roles.includes('barber'));
+  });
+
+  it('authenticate: Ú©Ø§Ø±Ø¨Ø± ØºÛŒØ±ÙØ¹Ø§Ù„â€ŒØ´Ø¯Ù‡ Ø¨Ø¹Ø¯ Ø§Ø² ÙˆØ±ÙˆØ¯ Ù‡Ù… Ø±Ø¯ Ù…ÛŒâ€ŒØ´ÙˆØ¯', async () => {
+    const token = await login();
+    users.get(MOBILE).isActive = false;
+    await assert.rejects(authenticate(reqWith({}, { cookies: { token } }), {}, () => {}), (e) => e.statusCode === 401);
+  });
+
+  it('requireRole: ÙÙ‚Ø· Ù†Ù‚Ø´ Ù…Ø¬Ø§Ø² Ø±Ø¯ Ù…ÛŒâ€ŒØ´ÙˆØ¯', () => {
+    const guard = requireRole('admin', 'superAdmin');
+    let passed = false;
+    guard({ auth: { roles: ['admin', 'customer'] } }, {}, () => (passed = true));
+    assert.equal(passed, true);
+    assert.throws(() => guard({ auth: { roles: ['barber', 'customer'] } }, {}, () => {}), (e) => e instanceof AppError && e.statusCode === 403);
+  });
+
+  it('requireShopAccess: Ø§Ø¯Ù…ÛŒÙ† Ù‡Ù…Ù‡â€ŒØ¬Ø§ØŒ Ù…Ø§Ù„Ú©/Ø¢Ø±Ø§ÛŒØ´Ú¯Ø± ÙÙ‚Ø· Ø¢Ø±Ø§ÛŒØ´Ú¯Ø§Ù‡ Ø®ÙˆØ¯Ø´', () => {
+    const guard = requireShopAccess();
+    const run = (auth, shopId) => {
+      let passed = false;
+      guard({ auth, params: { shopId } }, {}, () => (passed = true));
+      return passed;
+    };
+    assert.equal(run({ roles: ['admin'], shopId: null }, 's9'), true);
+    assert.equal(run({ roles: ['barber'], shopId: 's1' }, 's1'), true);
+    assert.throws(() => run({ roles: ['shopOwner', 'barber'], shopId: 's1' }, 's2'), (e) => e.statusCode === 403);
+    assert.throws(() => run({ roles: ['customer'], shopId: null }, 's1'), (e) => e.statusCode === 403);
+  });
+
+  it('optionalAuthenticate: Ø¨Ø¯ÙˆÙ† ÙˆØ±ÙˆØ¯ ÛŒØ§ Ø¨Ø§ Ú©ÙˆÚ©ÛŒ Ø¬Ø¹Ù„ÛŒ Ø§Ø¯Ø§Ù…Ù‡ Ù…ÛŒâ€ŒØ¯Ù‡Ø¯ Ùˆ req.auth Ù†Ù…ÛŒâ€ŒÚ¯Ø°Ø§Ø±Ø¯Ø› Ø¨Ø§ ÙˆØ±ÙˆØ¯ Ù…ÛŒâ€ŒÚ¯Ø°Ø§Ø±Ø¯', async () => {
+    const anonymous = reqWith({});
+    let passed = false;
+    await optionalAuthenticate(anonymous, {}, () => (passed = true));
+    assert.equal(passed, true);
+    assert.equal(anonymous.auth, undefined);
+
+    const fake = reqWith({}, { cookies: { token: 'fake' } });
+    await optionalAuthenticate(fake, {}, () => {});
+    assert.equal(fake.auth, undefined);
+
+    const token = await login();
+    const known = reqWith({}, { cookies: { token } });
+    await optionalAuthenticate(known, {}, () => {});
+    assert.equal(known.auth.mobile, MOBILE);
+  });
+
+  it('ØªØ±Ú©ÛŒØ¨ Ù…Ø§Ù„Ú©-ÛŒØ§-Ø§Ø¯Ù…ÛŒÙ† (Ù‚ÛŒÙ…Øª Ùˆ Ø®Ø¯Ù…Ø§Øª): ÙÙ‚Ø· Ù…Ø§Ù„Ú© Ù‡Ù…Ø§Ù† Ø¢Ø±Ø§ÛŒØ´Ú¯Ø§Ù‡ Ùˆ Ø§Ø¯Ù…ÛŒÙ†Ø› Ù†Ù‡ Ø¢Ø±Ø§ÛŒØ´Ú¯Ø± Ø¹Ø§Ø¯ÛŒØŒ Ù†Ù‡ Ù…Ø§Ù„Ú© Ø¢Ø±Ø§ÛŒØ´Ú¯Ø§Ù‡ Ø¯ÛŒÚ¯Ø±', () => {
+    const roleGuard = requireRole('shopOwner', 'admin', 'superAdmin');
+    const shopGuard = requireShopAccess();
+    const allowed = (auth) => {
+      const req = { auth: { barberId: null, shopId: null, ...auth }, params: { shopId: 's1' } };
+      let passed = false;
+      roleGuard(req, {}, () => shopGuard(req, {}, () => (passed = true)));
+      return passed;
+    };
+    assert.equal(allowed({ roles: ['barber', 'shopOwner'], shopId: 's1' }), true);
+    assert.equal(allowed({ roles: ['admin', 'customer'] }), true);
+    assert.equal(allowed({ roles: ['superAdmin', 'customer'] }), true);
+    const denied = (auth) => assert.throws(() => allowed(auth), (e) => e.statusCode === 403);
+    denied({ roles: ['barber'], shopId: 's1' });
+    denied({ roles: ['barber', 'shopOwner'], shopId: 's2' });
+    denied({ roles: ['customer'] });
+  });
+});
+
+
+=== test\component\errorHandler.prod.test.js ===
+'use strict';
+
+Object.assign(process.env, {
+  NODE_ENV: 'production',
+  MONGO_URI: 'mongodb://127.0.0.1:27017/x',
+  REDIS_URL: 'redis://127.0.0.1:6379',
+  KAVENEGAR_API_KEY: 'test-key',
+  SMS_SENDER: '10000',
+});
+
+const assert = require('node:assert/strict');
+const { errorHandler } = require('../../src/middlewares/errorHandler');
+const { createFakeRes, createFakeReq, mockLogger } = require('../helpers/fakes');
+
+mockLogger();
+
+describe('errorHandler Ø¯Ø± production', () => {
+  it('Ø®Ø·Ø§ÛŒ Ù†Ø§Ø´Ù†Ø§Ø®ØªÙ‡ Ø¯Ø± production: Ø¨Ø¯ÙˆÙ† Ù†Ø´Øª Ù¾ÛŒØ§Ù… Ùˆ stack', () => {
+    const res = createFakeRes();
+    errorHandler(new Error('secret db password leaked'), createFakeReq({ id: 'req-12345678' }), res, () => {});
+    assert.equal(res.statusCode, 500);
+    assert.equal(res.body.error.message, 'Ø®Ø·Ø§ÛŒ Ø¯Ø§Ø®Ù„ÛŒ Ø³Ø±ÙˆØ±');
+    assert.equal(JSON.stringify(res.body).includes('secret'), false);
+    assert.equal('stack' in res.body.error, false);
+  });
+});
+
+
+=== test\component\errorHandler.test.js ===
+'use strict';
+
+const assert = require('node:assert/strict');
+const { AppError } = require('../../src/helpers/AppError');
+const { errorHandler, notFoundHandler, normalizeError } = require('../../src/middlewares/errorHandler');
+const { createFakeRes, createFakeReq, mockLogger } = require('../helpers/fakes');
+
+const logger = mockLogger();
+
+function run(err, { res = createFakeRes() } = {}) {
+  logger.calls.length = 0;
+  const handler = errorHandler;
+  const req = createFakeReq({ id: 'req-12345678' });
+  let nextArg;
+  handler(err, req, res, (e) => {
+    nextArg = e;
+  });
+  return { res, nextArg };
+}
+
+describe('errorHandler', () => {
+  it('AppError Ø¨Ø§ status Ùˆ code Ø®ÙˆØ¯Ø´ Ù¾Ø§Ø³Ø® Ø¯Ø§Ø¯Ù‡ Ù…ÛŒâ€ŒØ´ÙˆØ¯', () => {
+    const { res } = run(AppError.forbidden());
+    assert.equal(res.statusCode, 403);
+    assert.equal(res.body.error.code, 'FORBIDDEN');
+    assert.equal(res.body.error.requestId, 'req-12345678');
+    assert.equal(logger.calls[0].level, 'warn');
+  });
+
+  it('details ÙÙ‚Ø· ÙˆÙ‚ØªÛŒ Ù‡Ø³Øª Ø¯Ø± Ù¾Ø§Ø³Ø® Ù…ÛŒâ€ŒØ¢ÛŒØ¯', () => {
+    const { res } = run(AppError.conflict('ØªØ¯Ø§Ø®Ù„', { overlap: true }));
+    assert.deepEqual(res.body.error.details, { overlap: true });
+    const { res: res2 } = run(AppError.notFound());
+    assert.equal('details' in res2.body.error, false);
+  });
+
+  it('Ø®Ø·Ø§ÛŒ Ù†Ø§Ø´Ù†Ø§Ø®ØªÙ‡: ÛµÛ°Û° Ø¹Ù…ÙˆÙ…ÛŒ Ø¨Ø§ Ù„Ø§Ú¯ error', () => {
+    const { res } = run(new Error('boom'));
+    assert.equal(res.statusCode, 500);
+    assert.equal(res.body.error.code, 'INTERNAL_ERROR');
+    assert.equal(res.body.error.message, 'Ø®Ø·Ø§ÛŒ Ø¯Ø§Ø®Ù„ÛŒ Ø³Ø±ÙˆØ±');
+    assert.equal(logger.calls[0].level, 'error');
+  });
+
+  it('Ø¯Ø± development Ø¨Ø±Ø§ÛŒ Ø®Ø·Ø§ÛŒ Ù†Ø§Ø´Ù†Ø§Ø®ØªÙ‡ stack Ø§ØµÙ„ÛŒ Ù…ÛŒâ€ŒØ¢ÛŒØ¯', () => {
+    const { res } = run(new Error('boom'));
+    assert.match(res.body.error.stack, /boom/);
+  });
+
+  it('Ú†ÛŒØ²ÛŒ Ú©Ù‡ Error Ù†ÛŒØ³Øª (throw "x") Ù‡Ù… ÛµÛ°Û° Ù…ÛŒâ€ŒØ´ÙˆØ¯', () => {
+    const { res } = run('just a string');
+    assert.equal(res.statusCode, 500);
+  });
+
+  it('ValidationError Ù…ÙˆÙ†Ú¯ÙˆØ³ â†’ Û´Û²Û² Ø¨Ø§ details', () => {
+    const err = Object.assign(new Error('v'), {
+      name: 'ValidationError',
+      errors: { mobile: { message: 'Ø´Ù…Ø§Ø±Ù‡ Ù†Ø§Ù…Ø¹ØªØ¨Ø±' } },
+    });
+    const { res } = run(err);
+    assert.equal(res.statusCode, 422);
+    assert.deepEqual(res.body.error.details, [{ field: 'mobile', message: 'Ø´Ù…Ø§Ø±Ù‡ Ù†Ø§Ù…Ø¹ØªØ¨Ø±' }]);
+  });
+
+  it('CastError â†’ Û´Û°Û°', () => {
+    const { res } = run(Object.assign(new Error('c'), { name: 'CastError', path: '_id' }));
+    assert.equal(res.statusCode, 400);
+    assert.match(res.body.error.message, /_id/);
+  });
+
+  it('Ú©Ù„ÛŒØ¯ ØªÚ©Ø±Ø§Ø±ÛŒ (11000) â†’ Û´Û°Û¹', () => {
+    const { res } = run(Object.assign(new Error('dup'), { code: 11000, keyPattern: { mobile: 1 } }));
+    assert.equal(res.statusCode, 409);
+    assert.deepEqual(res.body.error.details, { fields: ['mobile'] });
+  });
+
+  it('JSON Ø®Ø±Ø§Ø¨ Ùˆ Ø¨Ø¯Ù†Ù‡ Ø¨Ø²Ø±Ú¯', () => {
+    assert.equal(normalizeError(Object.assign(new Error('x'), { type: 'entity.parse.failed' })).statusCode, 400);
+    assert.equal(normalizeError(Object.assign(new Error('x'), { type: 'entity.too.large' })).statusCode, 413);
+  });
+
+  it('Ø§Ú¯Ø± Ù¾Ø§Ø³Ø® Ù‚Ø¨Ù„Ø§Ù‹ Ø´Ø±ÙˆØ¹ Ø´Ø¯Ù‡ Ø¨Ø§Ø´Ø¯ Ø®Ø·Ø§ Ø¨Ù‡ next Ø¯Ø§Ø¯Ù‡ Ù…ÛŒâ€ŒØ´ÙˆØ¯', () => {
+    const res = createFakeRes();
+    res.headersSent = true;
+    const boom = new Error('late');
+    const { nextArg } = run(boom, { res });
+    assert.equal(nextArg, boom);
+    assert.equal(res.body, undefined);
+  });
+
+  it('notFoundHandler ÛŒÚ© AppError Û´Û°Û´ Ø¨Ù‡ next Ù…ÛŒâ€ŒØ¯Ù‡Ø¯', () => {
+    let got;
+    notFoundHandler(createFakeReq({ method: 'POST', path: '/nope' }), createFakeRes(), (e) => {
+      got = e;
+    });
+    assert.equal(got.statusCode, 404);
+    assert.equal(got.code, 'NOT_FOUND');
+  });
+});
+
+
+=== test\component\requestContext.test.js ===
+'use strict';
+
+const assert = require('node:assert/strict');
+const { requestContext, getContext } = require('../../src/middlewares/requestContext');
+const requestLogger = require('../../src/middlewares/requestLogger');
+const { createFakeRes, createFakeReq, mockLogger } = require('../helpers/fakes');
+
+const logger = mockLogger();
+
+describe('requestId Ùˆ Ù„Ø§Ú¯ Ø¯Ø±Ø®ÙˆØ§Ø³Øª', () => {
+  it('Ø¨Ø¯ÙˆÙ† Ù‡Ø¯Ø±ØŒ requestId Ø¬Ø¯ÛŒØ¯ Ø³Ø§Ø®ØªÙ‡ Ùˆ Ø±ÙˆÛŒ req Ùˆ Ù¾Ø§Ø³Ø® Ú¯Ø°Ø§Ø´ØªÙ‡ Ù…ÛŒâ€ŒØ´ÙˆØ¯', () => {
+    const req = createFakeReq();
+    const res = createFakeRes();
+    requestContext(req, res, () => {});
+    assert.match(req.id, /^[0-9a-f-]{36}$/);
+    assert.equal(res.headers['x-request-id'], req.id);
+  });
+
+  it('Ù‡Ø¯Ø± Ù…Ø¹ØªØ¨Ø± x-request-id Ù¾Ø°ÛŒØ±ÙØªÙ‡ Ù…ÛŒâ€ŒØ´ÙˆØ¯', () => {
+    const req = createFakeReq({ headers: { 'X-Request-Id': 'abc-12345678' } });
+    requestContext(req, createFakeRes(), () => {});
+    assert.equal(req.id, 'abc-12345678');
+  });
+
+  it('Ù‡Ø¯Ø± Ù†Ø§Ø§Ù…Ù† ÛŒØ§ Ù†Ø§Ù…Ø¹ØªØ¨Ø± Ù†Ø§Ø¯ÛŒØ¯Ù‡ Ú¯Ø±ÙØªÙ‡ Ù…ÛŒâ€ŒØ´ÙˆØ¯', () => {
+    for (const bad of ['short', 'has space in it!', 'x'.repeat(200), 'line\nbreak-123456']) {
+      const req = createFakeReq({ headers: { 'x-request-id': bad } });
+      requestContext(req, createFakeRes(), () => {});
+      assert.notEqual(req.id, bad);
+    }
+  });
+
+  it('getContext Ø¯Ø§Ø®Ù„ Ø²Ù†Ø¬ÛŒØ±Ù‡ async Ù‡Ù…Ø§Ù† requestId Ø±Ø§ Ø¨Ø±Ù…ÛŒâ€ŒÚ¯Ø±Ø¯Ø§Ù†Ø¯ Ùˆ Ø¨ÛŒØ±ÙˆÙ† Ø®Ø§Ù„ÛŒ Ø§Ø³Øª', async () => {
+    assert.deepEqual(getContext(), {});
+    const req = createFakeReq();
+    let inside;
+    await new Promise((resolve) => {
+      requestContext(req, createFakeRes(), async () => {
+        await new Promise((r) => setTimeout(r, 5));
+        inside = getContext();
+        resolve();
+      });
+    });
+    assert.equal(inside.requestId, req.id);
+  });
+
+  it('requestLogger Ø¨Ø¹Ø¯ Ø§Ø² finish ÛŒÚ© Ø®Ø· Ù„Ø§Ú¯ Ø¨Ø§ Ø³Ø·Ø­ Ù…Ù†Ø§Ø³Ø¨ Ù…ÛŒâ€ŒÙ†ÙˆÛŒØ³Ø¯', () => {
+    logger.calls.length = 0;
+    const mw = requestLogger;
+    const res = createFakeRes();
+    res.statusCode = 404;
+    mw(createFakeReq({ method: 'GET', path: '/api/x', originalUrl: '/api/x?a=1' }), res, () => {});
+    assert.equal(logger.calls.length, 0);
+    res.emit('finish');
+    assert.equal(logger.calls[0].level, 'warn');
+    assert.equal(logger.calls[0].args[0].status, 404);
+    assert.equal(logger.calls[0].args[0].url, '/api/x?a=1');
+  });
+
+  it('requestLogger Ù…Ø³ÛŒØ± /health Ø±Ø§ Ù„Ø§Ú¯ Ù†Ù…ÛŒâ€ŒÚ©Ù†Ø¯', () => {
+    logger.calls.length = 0;
+    const res = createFakeRes();
+    let nexted = false;
+    requestLogger(createFakeReq({ path: '/health' }), res, () => {
+      nexted = true;
+    });
+    res.emit('finish');
+    assert.equal(nexted, true);
+    assert.equal(logger.calls.length, 0);
+  });
+});
+
+
+=== test\component\sms.test.js ===
+'use strict';
+
+const assert = require('node:assert/strict');
+const Module = require('node:module');
+
+let behavior;
+const fakePkg = { KavenegarApi: () => ({ Send: (options, cb) => behavior(options, cb) }) };
+
+const fakeConfig = { isProd: true };
+process.env.SMS_SENDER = '10000';
+process.env.KAVENEGAR_API_KEY = 'k';
+
+const originalLoad = Module._load;
+Module._load = function (request, ...rest) {
+  if (request === 'kavenegar') return fakePkg;
+  if (request === '../config') return { config: fakeConfig };
+  return originalLoad.call(this, request, ...rest);
+};
+
+delete require.cache[require.resolve('../../src/services/sms')];
+const sms = require('../../src/services/sms');
+
+describe('sms.sendOtp', () => {
+  after(() => { Module._load = originalLoad; delete require.cache[require.resolve('../../src/services/sms')]; });
+
+  it('Ù…ÙˆÙÙ‚: Ø¨Ø§ ÙØ±Ø³ØªÙ†Ø¯Ù‡ Ùˆ Ú¯ÛŒØ±Ù†Ø¯Ù‡ Ø¯Ø±Ø³Øª ØµØ¯Ø§ Ø²Ø¯Ù‡ Ù…ÛŒâ€ŒØ´ÙˆØ¯ Ùˆ Ú©Ø¯ Ø¯Ø± Ù¾ÛŒØ§Ù… Ù‡Ø³Øª', async () => {
+    let seen;
+    behavior = (options, cb) => { seen = options; cb([{ messageid: 1 }], 200, 'ok'); };
+    await sms.sendOtp('09121234567', '54321');
+    assert.equal(seen.receptor, '09121234567');
+    assert.equal(seen.sender, '10000');
+    assert.match(seen.message, /54321/);
+  });
+
+  it('Ø®Ø·Ø§ÛŒ Ø³Ø±ÙˆÛŒØ³â€ŒØ¯Ù‡Ù†Ø¯Ù‡ (status ØºÛŒØ± Û²Û°Û°) Ø¨Ù‡ Ø¨Ø§Ù„Ø§ Ù…ÛŒâ€ŒØ±Ø³Ø¯', async () => {
+    behavior = (_o, cb) => cb(undefined, 411, 'bad receptor');
+    await assert.rejects(sms.sendOtp('09121234567', '54321'), (e) => /status 411/.test(e.message) && e.providerMessage === 'bad receptor');
+  });
+});
+
+
+=== test\helpers\fakeModel.js ===
+'use strict';
+
+const isDate = (x) => x instanceof Date;
+const norm = (x) => (isDate(x) ? x.getTime() : x === undefined ? null : x);
+const equal = (a, b) => (norm(a) === null && norm(b) === null) || String(norm(a)) === String(norm(b));
+const num = (x) => (isDate(x) ? x.getTime() : x);
+
+function matchesCondition(value, cond) {
+  const isOperators = cond && typeof cond === 'object' && !isDate(cond) && Object.keys(cond).some((k) => k.startsWith('$'));
+  if (!isOperators) return equal(value, cond);
+
+  return Object.entries(cond).every(([op, arg]) => {
+    switch (op) {
+      case '$in': return arg.some((a) => equal(value, a));
+      case '$ne': return !equal(value, arg);
+      case '$lt': return value != null && num(value) < num(arg);
+      case '$lte': return value != null && num(value) <= num(arg);
+      case '$gt': return value != null && num(value) > num(arg);
+      case '$gte': return value != null && num(value) >= num(arg);
+      default: throw new Error(`fakeModel: Ø¹Ù…Ù„Ú¯Ø± ${op} Ù¾Ø´ØªÛŒØ¨Ø§Ù†ÛŒ Ù†Ù…ÛŒâ€ŒØ´ÙˆØ¯`);
+    }
+  });
+}
+
+const getPath = (doc, path) => path.split('.').reduce((acc, part) => (acc == null ? undefined : acc[part]), doc);
+function setPath(doc, path, value) {
+  const parts = path.split('.');
+  const last = parts.pop();
+  const target = parts.reduce((acc, part) => (acc[part] = acc[part] && typeof acc[part] === 'object' ? acc[part] : {}), doc);
+  target[last] = value;
+}
+
+function matches(doc, filter) {
+  return Object.entries(filter).every(([key, cond]) => {
+    if (key === '$or') return cond.some((f) => matches(doc, f));
+    return matchesCondition(getPath(doc, key), cond);
+  });
+}
+
+function duplicateError(name) {
+  const err = new Error(`E11000 duplicate key error collection index: ${name} dup key`);
+  err.code = 11000;
+  return err;
+}
+
+function createFakeModel({ unique = [], defaults = () => ({}), onCreate = () => {} } = {}) {
+  let rows = [];
+  let seq = 0;
+
+  function assertUnique(candidate, ignore) {
+    for (const index of unique) {
+      if (index.when && !index.when(candidate)) continue;
+      const clash = rows.some(
+        (r) => r !== ignore && (!index.when || index.when(r)) && index.fields.every((f) => equal(r[f], candidate[f])),
+      );
+      if (clash) throw duplicateError(index.name);
+    }
+  }
+
+  function wrap(doc) {
+    const hidden = {
+      save: async () => {
+        assertUnique(doc, doc);
+        return doc;
+      },
+      set: (changes) => Object.assign(doc, changes),
+      toObject: () => ({ ...doc }),
+      deleteOne: async () => {
+        rows = rows.filter((r) => r !== doc);
+      },
+    };
+    for (const [key, fn] of Object.entries(hidden)) Object.defineProperty(doc, key, { value: fn, enumerable: false, configurable: true });
+    return doc;
+  }
+
+  function query(list, { single = false } = {}) {
+    let items = list;
+    const q = {
+      select: () => q,
+      lean: () => q,
+      sort: (spec) => {
+        const [[field, dir]] = Object.entries(spec);
+        items = [...items].sort((a, b) => (num(a[field]) > num(b[field]) ? 1 : num(a[field]) < num(b[field]) ? -1 : 0) * dir);
+        return q;
+      },
+      skip: (n) => ((items = items.slice(n)), q),
+      limit: (n) => ((items = items.slice(0, n)), q),
+      then: (resolve, reject) => Promise.resolve(single ? (items[0] ?? null) : items).then(resolve, reject),
+    };
+    return q;
+  }
+
+  const model = {
+    rows: () => rows,
+    reset() {
+      rows = [];
+      seq = 0;
+    },
+    async create(data) {
+      const doc = wrap({ _id: String(++seq).padStart(24, '0'), createdAt: new Date(), ...defaults(), ...data });
+      onCreate(doc);
+      assertUnique(doc, null);
+      rows.push(doc);
+      return doc;
+    },
+    find: (filter = {}) => query(rows.filter((r) => matches(r, filter))),
+    findOne: (filter = {}) => query(rows.filter((r) => matches(r, filter)), { single: true }),
+    findById: (id) => query(rows.filter((r) => equal(r._id, id)), { single: true }),
+    async exists(filter) {
+      const found = rows.find((r) => matches(r, filter));
+      return found ? { _id: found._id } : null;
+    },
+    async countDocuments(filter = {}) {
+      return rows.filter((r) => matches(r, filter)).length;
+    },
+    async findOneAndUpdate(filter, update, { new: returnNew = false, upsert = false } = {}) {
+      let doc = rows.find((r) => matches(r, filter));
+      if (!doc) {
+        if (!upsert) return null;
+        const seed = Object.fromEntries(Object.entries(filter).filter(([k, v]) => !k.startsWith('$') && (v === null || typeof v !== 'object' || isDate(v))));
+        doc = await model.create(seed);
+      }
+      const before = wrap({ ...doc });
+      const original = JSON.parse(JSON.stringify(doc));
+      const { $inc, $set, ...plain } = update;
+      for (const [key, value] of Object.entries({ ...plain, ...$set })) setPath(doc, key, value);
+      for (const [key, by] of Object.entries($inc ?? {})) setPath(doc, key, (getPath(doc, key) ?? 0) + by);
+      try {
+        assertUnique(doc, doc);
+      } catch (err) {
+        Object.assign(doc, original);
+        throw err;
+      }
+      return returnNew ? doc : before;
+    },
+  };
+  return model;
+}
+
+module.exports = { createFakeModel };
+
+
+=== test\helpers\fakes.js ===
+'use strict';
+
+const { EventEmitter } = require('node:events');
+
+function createFakeRes() {
+  const res = new EventEmitter();
+  res.statusCode = 200;
+  res.headersSent = false;
+  res.headers = {};
+  res.body = undefined;
+  res.status = (code) => {
+    res.statusCode = code;
+    return res;
+  };
+  res.json = (body) => {
+    res.body = body;
+    res.headersSent = true;
+    return res;
+  };
+  res.cookies = {};
+  res.cookie = (name, value, options) => {
+    res.cookies[name] = { value, options };
+  };
+  res.clearCookie = (name) => {
+    delete res.cookies[name];
+    res.clearedCookies = [...(res.clearedCookies ?? []), name];
+  };
+  res.setHeader = (key, value) => {
+    res.headers[key.toLowerCase()] = value;
+  };
+  return res;
+}
+
+function createFakeReq({ headers = {}, ...rest } = {}) {
+  const lower = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
+  return { method: 'GET', path: '/x', originalUrl: '/x', get: (name) => lower[name.toLowerCase()], ...rest };
+}
+
+function mockLogger() {
+  const { logger } = require('../../src/helpers/logger');
+  logger.calls = [];
+  for (const level of ['debug', 'info', 'warn', 'error']) {
+    logger[level] = (...args) => logger.calls.push({ level, args });
+  }
+  return logger;
+}
+
+function createFakeRedis() {
+  const store = new Map();
+  const fake = {
+    now: 0,
+    store,
+    _live(key) {
+      const e = store.get(key);
+      if (e && e.expiresAt !== null && e.expiresAt <= fake.now) store.delete(key);
+      return store.get(key);
+    },
+    async set(key, value, ...opts) {
+      let ex = null;
+      let nx = false;
+      for (let i = 0; i < opts.length; i += 1) {
+        if (opts[i] === 'EX') ex = opts[(i += 1)];
+        if (opts[i] === 'PX') ex = opts[(i += 1)] / 1000;
+        if (opts[i] === 'NX') nx = true;
+      }
+      if (nx && fake._live(key)) return null;
+      store.set(key, { value: String(value), expiresAt: ex === null ? null : fake.now + ex });
+      return 'OK';
+    },
+    async get(key) {
+      return fake._live(key)?.value ?? null;
+    },
+    async del(...keys) {
+      return keys.filter((k) => store.delete(k)).length;
+    },
+    async eval(script, numKeys, key, token) {
+      if (fake._live(key)?.value !== token) return 0;
+      store.delete(key);
+      return 1;
+    },
+    async incr(key) {
+      const e = fake._live(key);
+      const next = Number(e?.value ?? 0) + 1;
+      store.set(key, { value: String(next), expiresAt: e?.expiresAt ?? null });
+      return next;
+    },
+    async expire(key, seconds) {
+      const e = fake._live(key);
+      if (e) e.expiresAt = fake.now + seconds;
+    },
+    async ttl(key) {
+      const e = fake._live(key);
+      if (!e) return -2;
+      return e.expiresAt === null ? -1 : e.expiresAt - fake.now;
+    },
+  };
+  return fake;
+}
+
+function stubModule(pathFromSrc, exports) {
+  const file = require.resolve(require('node:path').join(__dirname, '../../src', pathFromSrc));
+  require.cache[file] = { id: file, filename: file, loaded: true, exports, children: [], paths: [] };
+}
+
+function isolateModules(stubs = {}) {
+  const path = require('node:path');
+  const src = path.join(__dirname, '../../src');
+  const dirs = ['services', 'models', 'controllers', 'db', 'middlewares', 'jobs'].map((d) => path.join(src, d) + path.sep);
+  const isolated = (file) => dirs.some((d) => file.startsWith(d));
+
+  const saved = new Map();
+  for (const file of Object.keys(require.cache)) {
+    if (!isolated(file)) continue;
+    saved.set(file, require.cache[file]);
+    delete require.cache[file];
+  }
+  for (const [pathFromSrc, exports] of Object.entries(stubs)) stubModule(pathFromSrc, exports);
+
+  return function restore() {
+    for (const file of Object.keys(require.cache)) if (isolated(file)) delete require.cache[file];
+    for (const [file, entry] of saved) require.cache[file] = entry;
+  };
+}
+
+module.exports = { createFakeRes, createFakeReq, mockLogger, createFakeRedis, stubModule, isolateModules };
+
+
+=== test\unit\auditEntry.test.js ===
+'use strict';
+
+const assert = require('node:assert/strict');
+const { buildEntry, toSnapshot } = require('../../src/helpers/auditEntry');
+const { ROLES, SYSTEM_ACTOR } = require('../../src/constants/roles');
+
+const valid = () => ({
+  actor: { userId: 'u1', role: ROLES.BARBER, shopId: 's1' },
+  action: 'appointment.start',
+  entityType: 'appointments',
+  entityId: 'a1',
+  before: { status: 'arrived' },
+  after: { status: 'inProgress' },
+});
+
+describe('auditEntry (Ø³Ø§Ø®Øª Ø³Ù†Ø¯ Ù„Ø§Ú¯)', () => {
+  it('ÙˆØ±ÙˆØ¯ÛŒ Ù…Ø¹ØªØ¨Ø± Ø¨Ù‡ Ø³Ù†Ø¯ Ú©Ø§Ù…Ù„ ØªØ¨Ø¯ÛŒÙ„ Ù…ÛŒâ€ŒØ´ÙˆØ¯', () => {
+    const doc = buildEntry({ ...valid(), requestId: 'r1', ip: '1.2.3.4' });
+    assert.equal(doc.actor.role, 'barber');
+    assert.equal(doc.entityType, 'appointments');
+    assert.deepEqual(doc.before, { status: 'arrived' });
+    assert.equal(doc.requestId, 'r1');
+    assert.equal(doc.meta, null);
+  });
+
+  it('Ú©Ø§Ø± Ø®ÙˆØ¯Ú©Ø§Ø± Ø¨Ø§ Ù†Ù‚Ø´ system Ùˆ Ø¨Ø¯ÙˆÙ† userId Ù…Ø¬Ø§Ø² Ø§Ø³Øª', () => {
+    const doc = buildEntry({ ...valid(), actor: { role: SYSTEM_ACTOR } });
+    assert.equal(doc.actor.userId, null);
+  });
+
+  it('actor Ù†Ø§Ù…Ø¹ØªØ¨Ø±/Ù†Ø§Ù…ÙˆØ¬ÙˆØ¯ØŒ action ÛŒØ§ entityType Ø®Ø§Ù„ÛŒ Ø±Ø¯ Ù…ÛŒâ€ŒØ´ÙˆØ¯', () => {
+    assert.throws(() => buildEntry({ ...valid(), actor: undefined }), TypeError);
+    assert.throws(() => buildEntry({ ...valid(), actor: { role: 'hacker' } }), TypeError);
+    assert.throws(() => buildEntry({ ...valid(), action: '  ' }), TypeError);
+    assert.throws(() => buildEntry({ ...valid(), entityType: undefined }), TypeError);
+    assert.throws(() => buildEntry(undefined), TypeError);
+  });
+
+  it('snapshot: toObjectØŒ Date Ùˆ Ú©Ù„ÛŒØ¯Ù‡Ø§ÛŒ Ø­Ø³Ø§Ø³', () => {
+    const snap = toSnapshot({
+      toObject: () => ({
+        price: 100,
+        at: new Date('2026-11-05T00:00:00Z'),
+        otp: '123456',
+        nested: { accessToken: 'abc', ok: 1 },
+        list: [{ password: 'p' }],
+      }),
+    });
+    assert.equal(snap.at, '2026-11-05T00:00:00.000Z');
+    assert.equal(snap.otp, '[REDACTED]');
+    assert.equal(snap.nested.accessToken, '[REDACTED]');
+    assert.equal(snap.nested.ok, 1);
+    assert.equal(snap.list[0].password, '[REDACTED]');
+    assert.equal(snap.price, 100);
+  });
+
+  it('snapshot Ø¨Ø±Ø§ÛŒ undefined/null/ØªØ§Ø¨Ø¹ Ø¨Ø±Ø§Ø¨Ø± null Ø§Ø³Øª', () => {
+    assert.equal(toSnapshot(undefined), null);
+    assert.equal(toSnapshot(null), null);
+    assert.equal(toSnapshot(() => {}), null);
+  });
+});
+
+
+=== test\unit\config.test.js ===
+'use strict';
+
+const assert = require('node:assert/strict');
+const { loadConfig } = require('../../src/config');
+
+const PROD = { NODE_ENV: 'production', MONGO_URI: 'mongodb://db/x', REDIS_URL: 'redis://r', KAVENEGAR_API_KEY: 'k', SMS_SENDER: '10000' };
+
+describe('config', () => {
+  it('Ù…Ù‚Ø§Ø¯ÛŒØ± Ù¾ÛŒØ´â€ŒÙØ±Ø¶ development', () => {
+    const c = loadConfig({});
+    assert.equal(c.env, 'development');
+    assert.equal(c.port, 3000);
+    assert.equal(c.logLevel, 'debug');
+    assert.match(c.mongoUri, /^mongodb:\/\//);
+    assert.match(c.redisUrl, /^redis:\/\//);
+  });
+
+  it('Ø¯Ø± Ù…Ø­ÛŒØ· test Ù„Ø§Ú¯ silent Ø§Ø³Øª', () => {
+    assert.equal(loadConfig({ NODE_ENV: 'test' }).logLevel, 'silent');
+  });
+
+  it('production Ø¨Ø¯ÙˆÙ† MONGO_URI Ùˆ REDIS_URL Ø®Ø·Ø§ Ù…ÛŒâ€ŒØ¯Ù‡Ø¯', () => {
+    assert.throws(() => loadConfig({ NODE_ENV: 'production' }), /MONGO_URI[\s\S]*REDIS_URL/);
+  });
+
+  it('production Ø¨Ø§ Ø¢Ø¯Ø±Ø³â€ŒÙ‡Ø§ÛŒ ØµØ±ÛŒØ­ Ù…Ø¹ØªØ¨Ø± Ø§Ø³Øª', () => {
+    const c = loadConfig({ ...PROD, MONGO_URI: 'mongodb://db/x', REDIS_URL: 'redis://r' });
+    assert.equal(c.isProd, true);
+    assert.equal(c.logLevel, 'info');
+  });
+
+  it('Ù¾ÛŒØ§Ù…Ú©: Ø¯Ø± production Ú©Ù„ÛŒØ¯ Ùˆ ÙØ±Ø³ØªÙ†Ø¯Ù‡ Ø§Ù„Ø²Ø§Ù…ÛŒ Ø§Ø³Øª', () => {
+    assert.throws(() => loadConfig({ ...PROD, KAVENEGAR_API_KEY: undefined }), /KAVENEGAR_API_KEY/);
+    assert.throws(() => loadConfig({ ...PROD, SMS_SENDER: undefined }), /SMS_SENDER/);
+    assert.doesNotThrow(() => loadConfig(PROD));
+  });
+
+  it('Ù¾ÛŒØ§Ù…Ú©: Ø¯Ø± development Ù¾ÛŒØ´â€ŒÙØ±Ø¶ ØºÛŒØ±ÙØ¹Ø§Ù„ Ø§Ø³Øª Ùˆ ÙÙ‚Ø· Ø¨Ø§ SMS_ENABLED=true ÙØ¹Ø§Ù„ Ù…ÛŒâ€ŒØ´ÙˆØ¯', () => {
+    assert.doesNotThrow(() => loadConfig({ NODE_ENV: 'development' }));
+    assert.throws(() => loadConfig({ NODE_ENV: 'development', SMS_ENABLED: 'true' }), /KAVENEGAR_API_KEY/);
+    assert.doesNotThrow(() => loadConfig({ NODE_ENV: 'development', SMS_ENABLED: 'true', KAVENEGAR_API_KEY: 'k', SMS_SENDER: '1' }));
+  });
+
+  it('Ù¾ÛŒØ§Ù…Ú©: Ø¯Ø± test Ù‡Ø±Ú¯Ø² ÙØ¹Ø§Ù„ Ù†Ù…ÛŒâ€ŒØ´ÙˆØ¯', () => {
+    assert.doesNotThrow(() => loadConfig({ NODE_ENV: 'test', SMS_ENABLED: 'true' }));
+  });
+
+  it('Ù‡Ù…Ù‡ Ø®Ø·Ø§Ù‡Ø§ ÛŒÚ©â€ŒØ¬Ø§ Ú¯Ø²Ø§Ø±Ø´ Ù…ÛŒâ€ŒØ´ÙˆÙ†Ø¯', () => {
+    assert.throws(
+      () => loadConfig({ PORT: 'abc', LOG_LEVEL: 'loud' }),
+      (e) => /PORT/.test(e.message) && /LOG_LEVEL/.test(e.message),
+    );
+  });
+
+  it('PORT Ø®Ø§Ø±Ø¬ Ø§Ø² Ø¨Ø§Ø²Ù‡ Ø±Ø¯ Ù…ÛŒâ€ŒØ´ÙˆØ¯', () => {
+    assert.throws(() => loadConfig({ PORT: '70000' }), /PORT/);
+  });
+
+  it('Ø®Ø±ÙˆØ¬ÛŒ freeze Ø´Ø¯Ù‡ Ø§Ø³Øª', () => {
+    assert.equal(Object.isFrozen(loadConfig({})), true);
+  });
+});
+
+
+=== test\unit\dayRange.test.js ===
+'use strict';
+
+const assert = require('node:assert/strict');
+const { dayRange } = require('../../src/helpers/dayRange');
+
+describe('dayRange', () => {
+  it('Ø±ÙˆØ² ØªÙ‡Ø±Ø§Ù† ÛŒØ¹Ù†ÛŒ Ø§Ø² Û²Û°:Û³Û° Ø´Ø¨ Ù‚Ø¨Ù„ (UTC) ØªØ§ Û²Û´ Ø³Ø§Ø¹Øª Ø¨Ø¹Ø¯', () => {
+    const { from, to } = dayRange('2026-11-10');
+    assert.equal(from.toISOString(), '2026-11-09T20:30:00.000Z');
+    assert.equal(to.toISOString(), '2026-11-10T20:30:00.000Z');
+  });
+});
+
+
+=== test\unit\health.test.js ===
+'use strict';
+
+const assert = require('node:assert/strict');
+const { runHealthChecks } = require('../../src/helpers/health');
+
+describe('runHealthChecks', () => {
+  it('Ù‡Ù…Ù‡ up â†’ healthy', async () => {
+    const r = await runHealthChecks({ mongo: async () => true, redis: () => true });
+    assert.equal(r.healthy, true);
+    assert.deepEqual(r.checks, { mongo: 'up', redis: 'up' });
+  });
+
+  it('falseØŒ throw Ùˆ timeout Ù‡Ø± Ú©Ø¯Ø§Ù… down Ø­Ø³Ø§Ø¨ Ù…ÛŒâ€ŒØ´ÙˆÙ†Ø¯', async () => {
+    const r = await runHealthChecks(
+      {
+        a: async () => false,
+        b: async () => {
+          throw new Error('x');
+        },
+        c: () => new Promise(() => {}),
+        d: async () => true,
+      },
+      { timeoutMs: 20 },
+    );
+    assert.equal(r.healthy, false);
+    assert.deepEqual(r.checks, { a: 'down', b: 'down', c: 'down', d: 'up' });
+  });
+
+  it('Ø¨Ø¯ÙˆÙ† check Ù‡Ø§ healthy Ø§Ø³Øª', async () => {
+    assert.equal((await runHealthChecks({})).healthy, true);
+  });
+});
+
+
+=== test\unit\logger.test.js ===
+'use strict';
+
+const assert = require('node:assert/strict');
+const { createLogger } = require('../../src/helpers/logger');
+
+function capture(opts = {}) {
+  const lines = [];
+  const stream = { write: (s) => lines.push(JSON.parse(s)) };
+  const logger = createLogger({ stream, now: () => new Date('2026-11-05T20:00:00Z'), ...opts });
+  return { logger, lines };
+}
+
+describe('logger', () => {
+  it('Ù¾ÛŒØ§Ù… Ø³Ø§Ø¯Ù‡ Ø¨Ø§ level Ùˆ time', () => {
+    const { logger, lines } = capture();
+    logger.info('Ø³Ù„Ø§Ù…');
+    assert.deepEqual(lines[0], { level: 'info', time: '2026-11-05T20:00:00.000Z', msg: 'Ø³Ù„Ø§Ù…' });
+  });
+
+  it('Ø³Ø·Ø­ Ù¾Ø§ÛŒÛŒÙ†â€ŒØªØ± Ø§Ø² Ø¢Ø³ØªØ§Ù†Ù‡ Ù†ÙˆØ´ØªÙ‡ Ù†Ù…ÛŒâ€ŒØ´ÙˆØ¯', () => {
+    const { logger, lines } = capture({ level: 'warn' });
+    logger.debug('a');
+    logger.info('b');
+    logger.warn('c');
+    assert.equal(lines.length, 1);
+    assert.equal(lines[0].msg, 'c');
+  });
+
+  it('silent Ù‡ÛŒÚ†â€ŒÚ†ÛŒØ² Ù†Ù…ÛŒâ€ŒÙ†ÙˆÛŒØ³Ø¯', () => {
+    const { logger, lines } = capture({ level: 'silent' });
+    logger.error('x');
+    assert.equal(lines.length, 0);
+  });
+
+  it('Ø¢Ø¨Ø¬Ú©Øª + Ù¾ÛŒØ§Ù…', () => {
+    const { logger, lines } = capture();
+    logger.info({ appointmentId: 'a1' }, 'ok');
+    assert.equal(lines[0].appointmentId, 'a1');
+    assert.equal(lines[0].msg, 'ok');
+  });
+
+  it('Error Ø³Ø±ÛŒØ§Ù„Ø§ÛŒØ² Ù…ÛŒâ€ŒØ´ÙˆØ¯ (Ù‡Ù… Ù…Ø³ØªÙ‚ÛŒÙ… Ùˆ Ù‡Ù… Ø¯Ø§Ø®Ù„ err)', () => {
+    const { logger, lines } = capture();
+    logger.error(new Error('boom'), 'm1');
+    logger.error({ err: new Error('boom2') }, 'm2');
+    assert.equal(lines[0].err.message, 'boom');
+    assert.ok(lines[0].err.stack);
+    assert.equal(lines[1].err.message, 'boom2');
+  });
+
+  it('child ÙÛŒÙ„Ø¯Ù‡Ø§ Ø±Ø§ Ø¨Ù‡ Ø§Ø±Ø« Ù…ÛŒâ€ŒØ¨Ø±Ø¯', () => {
+    const { logger, lines } = capture({ base: { app: 'x' } });
+    logger.child({ module: 'audit' }).info('hi');
+    assert.equal(lines[0].app, 'x');
+    assert.equal(lines[0].module, 'audit');
+  });
+
+  it('getContext (Ù…Ø«Ù„ requestId) Ø¨Ù‡ Ù‡Ø± Ø®Ø· Ø§Ø¶Ø§ÙÙ‡ Ù…ÛŒâ€ŒØ´ÙˆØ¯', () => {
+    const { logger, lines } = capture({ getContext: () => ({ requestId: 'r-1' }) });
+    logger.info('hi');
+    assert.equal(lines[0].requestId, 'r-1');
+  });
+
+  it('payload ØºÛŒØ±Ù‚Ø§Ø¨Ù„ Ø³Ø±ÛŒØ§Ù„Ø§ÛŒØ² (Ø­Ù„Ù‚ÙˆÛŒ) Ù„Ø§Ú¯Ø± Ø±Ø§ Ù†Ù…ÛŒâ€ŒØ´Ú©Ù†Ø¯', () => {
+    const { logger, lines } = capture();
+    const loop = {};
+    loop.self = loop;
+    assert.doesNotThrow(() => logger.info(loop, 'circular'));
+    assert.equal(lines[0].logError, 'unserializable log payload');
+  });
+});
+
+
+=== test\unit\mobile.test.js ===
+'use strict';
+
+const assert = require('node:assert/strict');
+const { normalizeMobile } = require('../../src/helpers/mobile');
+
+describe('normalizeMobile', () => {
+  it('Ù‚Ø§Ù„Ø¨â€ŒÙ‡Ø§ÛŒ Ù…Ø®ØªÙ„Ù ÛŒÚ© Ø´Ù…Ø§Ø±Ù‡ Ø¨Ù‡ Ø´Ú©Ù„ Ø§Ø³ØªØ§Ù†Ø¯Ø§Ø±Ø¯ Ø¯Ø±Ù…ÛŒâ€ŒØ¢ÛŒÙ†Ø¯', () => {
+    for (const input of ['09121234567', '9121234567', '+989121234567', '00989121234567', '989121234567', '0912 123 4567', '0912-123-4567']) {
+      assert.equal(normalizeMobile(input), '09121234567', input);
+    }
+  });
+
+  it('Ø§Ø±Ù‚Ø§Ù… ÙØ§Ø±Ø³ÛŒ Ùˆ Ø¹Ø±Ø¨ÛŒ Ù¾Ø°ÛŒØ±ÙØªÙ‡ Ù…ÛŒâ€ŒØ´ÙˆÙ†Ø¯', () => {
+    assert.equal(normalizeMobile('Û°Û¹Û±Û²Û±Û²Û³Û´ÛµÛ¶Û·'), '09121234567');
+    assert.equal(normalizeMobile('Ù Ù©Ù¡Ù¢Ù¡Ù¢Ù£Ù¤Ù¥Ù¦Ù§'), '09121234567');
+  });
+
+  it('Ø´Ù…Ø§Ø±Ù‡ Ù†Ø§Ù…Ø¹ØªØ¨Ø± null Ù…ÛŒâ€ŒØ´ÙˆØ¯', () => {
+    for (const input of ['', null, undefined, '0912123456', '091212345678', '08121234567', 'abc', '02112345678']) {
+      assert.equal(normalizeMobile(input), null, String(input));
+    }
+  });
+});
+
+
+=== test\unit\roles.test.js ===
+'use strict';
+
+const assert = require('node:assert/strict');
+const { resolveRoles, primaryRole } = require('../../src/helpers/roles');
+const { ROLES } = require('../../src/constants/roles');
+
+describe('Ù†Ù‚Ø´â€ŒÙ‡Ø§', () => {
+  it('Ú©Ø§Ø±Ø¨Ø± Ø³Ø§Ø¯Ù‡ ÙÙ‚Ø· Ù…Ø´ØªØ±ÛŒ Ø§Ø³Øª', () => {
+    assert.deepEqual(resolveRoles({ roles: ['customer'] }, null), ['customer']);
+  });
+
+  it('Ø¢Ø±Ø§ÛŒØ´Ú¯Ø± Ø¹Ø§Ø¯ÛŒ: Ù…Ø´ØªØ±ÛŒ + Ø¢Ø±Ø§ÛŒØ´Ú¯Ø±', () => {
+    const roles = resolveRoles({ roles: ['customer'] }, { isOwner: false });
+    assert.deepEqual(roles.sort(), ['barber', 'customer']);
+  });
+
+  it('Ù…Ø§Ù„Ú©: Ù‡Ù… Ø¢Ø±Ø§ÛŒØ´Ú¯Ø± Ù‡Ù… Ù…Ø§Ù„Ú© Ø§Ø³Øª (Ø¨Ø®Ø´ Û´ Ø³Ù†Ø¯)', () => {
+    const roles = resolveRoles({ roles: ['customer'] }, { isOwner: true });
+    assert.ok(roles.includes('barber') && roles.includes('shopOwner'));
+  });
+
+  it('Ù†Ù‚Ø´ barber/shopOwner Ø°Ø®ÛŒØ±Ù‡â€ŒØ´Ø¯Ù‡ Ø±ÙˆÛŒ Ø®ÙˆØ¯ Ú©Ø§Ø±Ø¨Ø± Ø¨Ø¯ÙˆÙ† Ø¹Ø¶ÙˆÛŒØª Ù†Ø§Ø¯ÛŒØ¯Ù‡ Ú¯Ø±ÙØªÙ‡ Ù…ÛŒâ€ŒØ´ÙˆØ¯', () => {
+    assert.deepEqual(resolveRoles({ roles: ['customer', 'barber', 'shopOwner'] }, null), ['customer']);
+  });
+
+  it('Ù†Ù‚Ø´ Ø§ØµÙ„ÛŒ Ø¨Ø± Ø§Ø³Ø§Ø³ Ø§ÙˆÙ„ÙˆÛŒØª', () => {
+    assert.equal(primaryRole(['customer', 'barber', 'shopOwner']), ROLES.SHOP_OWNER);
+    assert.equal(primaryRole(['customer', 'admin', 'barber']), ROLES.ADMIN);
+    assert.equal(primaryRole(['customer', 'superAdmin']), ROLES.SUPER_ADMIN);
+    assert.equal(primaryRole([]), ROLES.CUSTOMER);
+  });
+});
+
+
+=== test\unit\validate.test.js ===
+'use strict';
+
+const assert = require('node:assert/strict');
+const v = require('../../src/helpers/validate');
+
+const throwsField = (fn, field) =>
+  assert.throws(fn, (e) => e.statusCode === 422 && e.details[0].field === field);
+
+describe('validate', () => {
+  describe('string', () => {
+    it('Ù…ØªÙ† Ø±Ø§ trim Ù…ÛŒâ€ŒÚ©Ù†Ø¯', () => {
+      assert.equal(v.string('  Ø³Ù„Ø§Ù… ', 'name', { min: 2 }), 'Ø³Ù„Ø§Ù…');
+    });
+    it('Ù†Ø¨ÙˆØ¯Ù†ØŒ Ù†ÙˆØ¹ Ø§Ø´ØªØ¨Ø§Ù‡ Ùˆ Ø·ÙˆÙ„ Ù†Ø§Ù…Ø¹ØªØ¨Ø± Ø®Ø·Ø§ÛŒ Û´Û²Û² Ø¨Ø§ Ù†Ø§Ù… ÙÛŒÙ„Ø¯ Ù…ÛŒâ€ŒØ¯Ù‡Ø¯', () => {
+      throwsField(() => v.string(undefined, 'name'), 'name');
+      throwsField(() => v.string(12, 'name'), 'name');
+      throwsField(() => v.string('a', 'name', { min: 2 }), 'name');
+      throwsField(() => v.string('x'.repeat(11), 'name', { max: 10 }), 'name');
+    });
+    it('ÙÛŒÙ„Ø¯ Ø§Ø®ØªÛŒØ§Ø±ÛŒ: Ø§Ø±Ø³Ø§Ù„â€ŒÙ†Ø´Ø¯Ù‡ â†’ undefinedØ› Ø±Ø´ØªÙ‡ Ø®Ø§Ù„ÛŒ Ø¨Ø§ min:0 Ù…Ø¬Ø§Ø²', () => {
+      assert.equal(v.string(undefined, 'a', { optional: true }), undefined);
+      assert.equal(v.string('', 'a', { min: 0, optional: true }), '');
+    });
+  });
+
+  it('boolean', () => {
+    assert.equal(v.boolean(false, 'x'), false);
+    assert.equal(v.boolean(undefined, 'x', { optional: true }), undefined);
+    throwsField(() => v.boolean('true', 'x'), 'x');
+    throwsField(() => v.boolean(undefined, 'x'), 'x');
+  });
+
+  it('int: ÙÙ‚Ø· Ø¹Ø¯Ø¯ ØµØ­ÛŒØ­ JSONØŒ Ø¨Ø§ Ø¨Ø§Ø²Ù‡ Ùˆ Ù…Ø¶Ø±Ø¨', () => {
+    assert.equal(v.int(30, 'duration', { min: 5, max: 480, multipleOf: 5 }), 30);
+    assert.equal(v.int(0, 'price'), 0);
+    assert.equal(v.int(undefined, 'x', { optional: true }), undefined);
+    for (const bad of ['30', 30.5, null, undefined, NaN, Infinity]) throwsField(() => v.int(bad, 'duration'), 'duration');
+    throwsField(() => v.int(4, 'duration', { min: 5 }), 'duration');
+    throwsField(() => v.int(481, 'duration', { max: 480 }), 'duration');
+    throwsField(() => v.int(32, 'duration', { multipleOf: 5 }), 'duration');
+    throwsField(() => v.int(-1, 'price'), 'price');
+  });
+
+  it('objectId', () => {
+    assert.equal(v.objectId('64b7f0c2a1b2c3d4e5f60718', 'id'), '64b7f0c2a1b2c3d4e5f60718');
+    for (const bad of ['', 'abc', 123, null, '64b7f0c2a1b2c3d4e5f6071g']) throwsField(() => v.objectId(bad, 'id'), 'id');
+  });
+
+  it('slug: ÙÙ‚Ø· Ø­Ø±ÙˆÙ Ú©ÙˆÚ†Ú© Ø§Ù†Ú¯Ù„ÛŒØ³ÛŒØŒ Ø¹Ø¯Ø¯ Ùˆ Ø®Ø· ØªÛŒØ±Ù‡', () => {
+    assert.equal(v.slug(' My-Shop1 ', 'slug'), 'my-shop1');
+    for (const bad of ['a', 'Ø³Ù„Ø§Ù…', 'a b', '-ab', 'a_b']) throwsField(() => v.slug(bad, 'slug'), 'slug');
+  });
+
+  it('dayKey: ØªØ§Ø±ÛŒØ® ÙˆØ§Ù‚Ø¹ÛŒ Ù…ÛŒâ€ŒØ®ÙˆØ§Ù‡Ø¯ (Û³Û± Ù†ÙˆØ§Ù…Ø¨Ø± Ùˆ Û²Û¹ ÙÙˆØ±ÛŒÙ‡ ØºÛŒØ±Ú©Ø¨ÛŒØ³Ù‡ Ù†Ø§Ù…Ø¹ØªØ¨Ø±Ù†Ø¯)', () => {
+    assert.equal(v.dayKey('2026-11-20', 'date'), '2026-11-20');
+    assert.equal(v.dayKey('2028-02-29', 'date'), '2028-02-29');
+    for (const bad of ['2026-11-31', '2026-13-01', '2027-02-29', '26-11-20', 'abc', '2026/11/20']) {
+      throwsField(() => v.dayKey(bad, 'date'), 'date');
+    }
+  });
+
+  it('integer: Ù†Ø§Ù…Ø¹ØªØ¨Ø± â†’ fallback Ùˆ Ù…Ø­Ø¯ÙˆØ¯ Ø¨Ù‡ Ø¨Ø§Ø²Ù‡', () => {
+    assert.equal(v.integer('3', { fallback: 1 }), 3);
+    assert.equal(v.integer(undefined, { fallback: 1 }), 1);
+    assert.equal(v.integer('abc', { fallback: 1 }), 1);
+    assert.equal(v.integer('1.5', { fallback: 1 }), 1);
+    assert.equal(v.integer('999', { fallback: 20, max: 50 }), 50);
+    assert.equal(v.integer('-4', { fallback: 1 }), 1);
+  });
+
+  describe('oneOf', () => {
+    it('Ù…Ù‚Ø¯Ø§Ø± Ù…Ø¬Ø§Ø² Ø¨Ø±Ù…ÛŒâ€ŒÚ¯Ø±Ø¯Ø¯Ø› ØºÛŒØ± Ù…Ø¬Ø§Ø² Ùˆ Ù†Ø¨ÙˆØ¯Ù† Û´Û²Û²', () => {
+      assert.equal(v.oneOf('success', 'outcome', ['success', 'failure']), 'success');
+      assert.throws(() => v.oneOf('x', 'outcome', ['success']), (e) => e.statusCode === 422 && e.details[0].field === 'outcome');
+      assert.throws(() => v.oneOf(undefined, 'outcome', ['success']), (e) => e.statusCode === 422);
+      assert.equal(v.oneOf(undefined, 'outcome', ['success'], { optional: true }), undefined);
+    });
+  });
+
+  describe('datetime', () => {
+    it('ISO Ø¨Ø§ Ù…Ù†Ø·Ù‚Ù‡ Ø²Ù…Ø§Ù†ÛŒ Ø±Ø§ Ø¨Ù‡ Date ØªØ¨Ø¯ÛŒÙ„ Ù…ÛŒâ€ŒÚ©Ù†Ø¯', () => {
+      assert.equal(v.datetime('2026-11-10T06:30:00.000Z', 'start').toISOString(), '2026-11-10T06:30:00.000Z');
+      assert.equal(v.datetime('2026-11-10T10:00:00+03:30', 'start').toISOString(), '2026-11-10T06:30:00.000Z');
+      assert.equal(v.datetime('2026-11-10T06:30Z', 'start').getTime(), Date.parse('2026-11-10T06:30:00Z'));
+    });
+
+    it('Ø¨Ø¯ÙˆÙ† Ù…Ù†Ø·Ù‚Ù‡ Ø²Ù…Ø§Ù†ÛŒØŒ Ø±ÙˆØ² Ù†Ø§Ù…ÙˆØ¬ÙˆØ¯ Ùˆ ØºÛŒØ±Ù…ØªÙ† Û´Û²Û²', () => {
+      for (const bad of ['2026-11-10T06:30:00', '2026-11-10', '2026-02-30T10:00:00Z', '2026-13-01T10:00:00Z', 'x', '', 123, null, undefined, {}]) {
+        assert.throws(() => v.datetime(bad, 'start'), (e) => e.statusCode === 422 && e.details[0].field === 'start', String(bad));
+      }
+    });
+  });
+});
+
+

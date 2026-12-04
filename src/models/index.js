@@ -1,0 +1,11 @@
+'use strict';
+
+module.exports = {
+  User: require('./User'),
+  Shop: require('./Shop'),
+  Barber: require('./Barber'),
+  Service: require('./Service'),
+  BarberService: require('./BarberService'),
+  Appointment: require('./Appointment'),
+  AuditLog: require('./AuditLog'),
+};
