@@ -2,6 +2,9 @@
 
 const router = require('express').Router();
 
+router.get('/', (req, res) => res.json({ status: 'ok', service: 'barbershop-api' }));
+router.get('/favicon.ico', (req, res) => res.status(204).end());
+
 router.use('/health', require('./health'));
 router.use('/api/auth', require('./auth'));
 router.use('/api/users', require('./users'));
