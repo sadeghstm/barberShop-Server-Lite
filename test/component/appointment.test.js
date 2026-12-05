@@ -116,4 +116,56 @@ describe('سرویس نوبت (فاز ۱)', () => {
     assert.equal(a.status, 'cancelled');
     assert.equal(a.paymentStatus, 'refunded');
   });
+
+  it('ثانیه و میلی‌ثانیه غیرصفر در start هنگام ثبت و جابه‌جایی نوبت صفر می‌شود و خطای ۴۲۲ نمی‌دهد', async () => {
+    const baseStart = inHours(24);
+    const startWithSeconds = new Date(baseStart.getTime() + 37 * 1000 + 450);
+    const a = await appointmentService.create({ customerId: 'u1', barberId: 'b1', serviceId: 'svc1', start: startWithSeconds });
+    assert.equal(a.start.getTime(), baseStart.getTime());
+    assert.equal(a.start.getUTCSeconds(), 0);
+    assert.equal(a.start.getUTCMilliseconds(), 0);
+
+    const nextBase = inHours(30);
+    const nextWithSeconds = new Date(nextBase.getTime() + 59 * 1000 + 999);
+    await appointmentService.reschedule(a, { start: nextWithSeconds, byCustomer: true });
+    assert.equal(a.start.getTime(), nextBase.getTime());
+  });
+
+  it('لیست خدمات آرایشگر برای کاربر لاگین‌نشده price را null و برای کاربر لاگین‌شده مبلغ را برمی‌گرداند', async () => {
+    const { createFakeReq, createFakeRes } = require('../helpers/fakes');
+    const SHOP_ID = '64b7f0c2a1b2c3d4e5f60718';
+    const BARBER_ID = '64b7f0c2a1b2c3d4e5f60719';
+    const restoreBs = isolateModules({
+      'services/barber.js': {
+        getInShopOrThrow: async () => ({ _id: BARBER_ID, shopId: SHOP_ID }),
+      },
+      'services/barberService.js': {
+        list: async () => [
+          {
+            serviceId: { _id: '64b7f0c2a1b2c3d4e5f60720', title: 'اصلاح سر' },
+            price: 250000,
+            durationMinutes: 30,
+            isActive: true,
+          },
+        ],
+      },
+    });
+    try {
+      const barberServiceController = require('../../src/controllers/barberService');
+
+      const anonRes = createFakeRes();
+      await barberServiceController.list(createFakeReq({ params: { shopId: SHOP_ID, barberId: BARBER_ID } }), anonRes);
+      assert.equal(anonRes.body.items[0].price, null);
+
+      const authRes = createFakeRes();
+      await barberServiceController.list(
+        createFakeReq({ params: { shopId: SHOP_ID, barberId: BARBER_ID }, auth: { userId: 'u1' } }),
+        authRes,
+      );
+      assert.equal(authRes.body.items[0].price, 250000);
+    } finally {
+      restoreBs();
+    }
+  });
 });
+

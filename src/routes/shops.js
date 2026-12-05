@@ -26,7 +26,7 @@ router.patch('/:shopId/barbers/:barberId', ownerOrAdmin, barberController.update
 router.patch('/:shopId/barbers/:barberId/activate', ownerOrAdmin, barberController.activate);
 router.delete('/:shopId/barbers/:barberId', ownerOrAdmin, barberController.remove);
 
-router.get('/:shopId/barbers/:barberId/services', barberServiceController.list);
+router.get('/:shopId/barbers/:barberId/services', optionalAuthenticate, barberServiceController.list);
 router.put('/:shopId/barbers/:barberId/services/:serviceId', ownerOrAdmin, barberServiceController.set);
 router.delete('/:shopId/barbers/:barberId/services/:serviceId', ownerOrAdmin, barberServiceController.remove);
 

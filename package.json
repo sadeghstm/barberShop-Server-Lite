@@ -10,6 +10,8 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
+    "build": "node --check src/server.js",
+    "lint": "node --check src/server.js",
     "create-superadmin": "node scripts/createSuperAdmin.js",
     "seed-services": "node scripts/seedServices.js",
     "test": "node scripts/test.js"

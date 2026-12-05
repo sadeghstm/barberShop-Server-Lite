@@ -10,7 +10,7 @@ async function main() {
   await connectMongo();
   await connectRedis();
 
-  const server = app.listen(config.port, () => {
+  const server = app.listen(config.port, '0.0.0.0', () => {
     logger.info({ port: config.port, env: config.env }, 'server listening');
   });
 

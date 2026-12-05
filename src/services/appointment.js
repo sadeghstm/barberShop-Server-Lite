@@ -36,6 +36,7 @@ async function getOrThrow(id) {
 }
 
 function validateStart(start) {
+  start.setUTCSeconds(0, 0);
   const now = Date.now();
   if (start.getTime() <= now) throw AppError.validation('زمان نوبت باید در آینده باشد');
   if (start.getTime() > now + MAX_DAYS_AHEAD * DAY) throw AppError.validation(`حداکثر ${MAX_DAYS_AHEAD} روز جلوتر می‌شود نوبت گرفت`);

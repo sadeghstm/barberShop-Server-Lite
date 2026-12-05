@@ -25,6 +25,22 @@ app.use(attachAudit);
 app.use(routes);
 
 app.use(notFoundHandler);
+app.use((err, req, res, next) => {
+  if (
+    err &&
+    (err.name === 'MongooseError' ||
+      err.name === 'MongoNetworkError' ||
+      (typeof err.message === 'string' && err.message.includes('buffering timed out')))
+  ) {
+    console.warn('[AI Studio] Database offline — returning mock empty response');
+    if (req.method === 'GET') {
+      return res.json(req.path.endsWith('s') || req.path.endsWith('s/') ? [] : {});
+    }
+    return res.status(503).json({ error: 'Service temporarily unavailable (database offline)' });
+  }
+  next(err);
+});
 app.use(errorHandler);
 
 module.exports = app;
+

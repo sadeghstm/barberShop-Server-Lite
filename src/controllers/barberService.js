@@ -4,10 +4,10 @@ const v = require('../helpers/validate');
 const barberService = require('../services/barber');
 const offerService = require('../services/barberService');
 
-const view = (o) => ({
+const view = (o, includePrice = true) => ({
   serviceId: o.serviceId?._id ?? o.serviceId,
   title: o.serviceId?.title,
-  price: o.price,
+  price: includePrice ? o.price : null,
   durationMinutes: o.durationMinutes,
   isActive: o.isActive,
 });
@@ -17,7 +17,8 @@ const barberOf = (req) => barberService.getInShopOrThrow(v.objectId(req.params.s
 exports.list = async (req, res) => {
   const barber = await barberOf(req);
   const items = await offerService.list(barber._id);
-  res.json({ items: items.map(view) });
+  const isAuthenticated = Boolean(req.auth || req.user);
+  res.json({ items: items.map((o) => view(o, isAuthenticated)) });
 };
 
 exports.set = async (req, res) => {
