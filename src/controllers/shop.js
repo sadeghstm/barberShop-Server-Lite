@@ -24,6 +24,8 @@ const view = (s, owner) => ({
   priceVisibility: PRICE_VISIBILITIES.includes(s.priceVisibility) ? s.priceVisibility : 'loggedInOnly',
   workingHours: normalizeWorkingHours(s.workingHours),
   holidays: Array.isArray(s.holidays) ? s.holidays.map((h) => ({ date: h.date, reason: h.reason ?? '' })) : [],
+  ratingAverage: s.ratingAverage ?? 0,
+  ratingCount: s.ratingCount ?? 0,
   isActive: s.isActive,
   ...(owner !== undefined && { owner }),
 });

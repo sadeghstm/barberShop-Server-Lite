@@ -78,6 +78,17 @@ const WALLET_TX_TYPE = Object.freeze({
   ADJUSTMENT: 'adjustment',
 });
 
+const NOTIFICATION_TYPE = Object.freeze({
+  APPOINTMENT_CONFIRMED: 'appointment.confirmed',
+  APPOINTMENT_DELAYED: 'appointment.delayed',
+  CANCEL_REQUEST_RECEIVED: 'cancelRequest.received',
+  CANCEL_REQUEST_RESPONDED: 'cancelRequest.responded',
+  APPOINTMENT_EMERGENCY_CANCELLED: 'appointment.emergencyCancelled',
+  APPOINTMENT_NO_SHOW: 'appointment.noShow',
+  APPOINTMENT_NO_SHOW_REVERTED: 'appointment.noShowReverted',
+  REVIEW_REPLIED: 'review.replied',
+});
+
 module.exports = {
   APPOINTMENT_STATUS,
   APPOINTMENT_STATUSES: Object.freeze([...new Set(Object.values(APPOINTMENT_STATUS))]),
@@ -98,5 +109,7 @@ module.exports = {
   REFUND_DESTINATIONS: Object.values(REFUND_DESTINATION),
   WALLET_TX_TYPE,
   WALLET_TX_TYPES: Object.values(WALLET_TX_TYPE),
+  NOTIFICATION_TYPE,
+  NOTIFICATION_TYPES: Object.values(NOTIFICATION_TYPE),
 };
 

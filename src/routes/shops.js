@@ -9,6 +9,7 @@ const barberServiceController = require('../controllers/barberService');
 const appointmentController = require('../controllers/appointment');
 const reportController = require('../controllers/report');
 const auditController = require('../controllers/audit');
+const reviewController = require('../controllers/review');
 
 const adminOnly = [authenticate, requireRole(ROLES.ADMIN, ROLES.SUPER_ADMIN)];
 const ownerOrAdmin = [authenticate, requireRole(ROLES.SHOP_OWNER, ROLES.ADMIN, ROLES.SUPER_ADMIN), requireShopAccess()];
@@ -24,6 +25,9 @@ router.delete('/:shopId', adminOnly, shopController.remove);
 router.get('/:shopId/reports/summary', ownerOrAdmin, reportController.shopSummary);
 router.get('/:shopId/audit-logs', ownerOrAdmin, auditController.listForShop);
 
+router.get('/:shopId/reviews', reviewController.listForShop);
+router.post('/:shopId/reviews/:reviewId/reply', ownerOrAdmin, reviewController.reply);
+
 router.get('/:shopId/barbers', optionalAuthenticate, barberController.list);
 router.post('/:shopId/barbers', ownerOrAdmin, barberController.create);
 router.patch('/:shopId/barbers/:barberId', ownerOrAdmin, barberController.update);
@@ -32,6 +36,7 @@ router.delete('/:shopId/barbers/:barberId', ownerOrAdmin, barberController.remov
 
 router.get('/:shopId/barbers/:barberId/services', optionalAuthenticate, barberServiceController.list);
 router.get('/:shopId/barbers/:barberId/slots', appointmentController.availableSlots);
+router.get('/:shopId/barbers/:barberId/queue-status', appointmentController.queueStatus);
 router.put('/:shopId/barbers/:barberId/services/:serviceId', ownerOrAdmin, barberServiceController.set);
 router.delete('/:shopId/barbers/:barberId/services/:serviceId', ownerOrAdmin, barberServiceController.remove);
 

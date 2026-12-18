@@ -46,6 +46,8 @@ const shopSchema = new Schema(
     workingHours: { type: [workingDaySchema], default: defaultWorkingHours },
     holidays: { type: [holidaySchema], default: () => [] },
     priceVisibility: { type: String, enum: PRICE_VISIBILITIES, default: 'loggedInOnly' },
+    ratingAverage: { type: Number, min: 0, max: 5, default: 0 },
+    ratingCount: { type: Number, min: 0, default: 0 },
     isActive: { type: Boolean, default: true },
   },
   { collection: 'shops', timestamps: true, versionKey: false },

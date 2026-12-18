@@ -9,4 +9,6 @@ module.exports = {
   Appointment: require('./Appointment'),
   AuditLog: require('./AuditLog'),
   WalletTransaction: require('./WalletTransaction'),
+  Notification: require('./Notification'),
+  Review: require('./Review'),
 };

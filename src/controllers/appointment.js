@@ -14,6 +14,8 @@ const { isPlatformStaff } = require('../helpers/roles');
 const appointmentService = require('../services/appointment');
 const visitService = require('../services/visit');
 const cancellationService = require('../services/cancellation');
+const Review = require('../models/Review');
+const reviewService = require('../services/review');
 
 function computeDelayMinutes(a) {
   if (!a.start) return 0;
@@ -141,7 +143,20 @@ exports.create = async (req, res) => {
 
 exports.listMine = async (req, res) => {
   const items = await appointmentService.listForCustomer(req.auth.userId);
-  res.json({ items: items.map(detailedView) });
+  let reviewedIds = new Set();
+  if (items.length > 0 && reviewService.isReviewStoreReady()) {
+    const completedIds = items.filter((a) => a.status === APPOINTMENT_STATUS.COMPLETED).map((a) => a._id);
+    if (completedIds.length > 0) {
+      const reviews = await Review.find({ appointmentId: { $in: completedIds } });
+      reviewedIds = new Set(reviews.map((r) => String(r.appointmentId)));
+    }
+  }
+  res.json({
+    items: items.map((a) => ({
+      ...detailedView(a),
+      hasReview: reviewedIds.has(String(a._id)),
+    })),
+  });
 };
 
 function canAccess(auth, appointment) {
@@ -515,4 +530,11 @@ exports.availableSlots = async (req, res) => {
     excludeAppointmentId,
   });
   res.json(result);
+};
+
+exports.queueStatus = async (req, res) => {
+  const shopId = v.objectId(req.params.shopId, 'shopId');
+  const barberId = v.objectId(req.params.barberId, 'barberId');
+  const status = await visitService.getBarberQueueStatus({ shopId, barberId });
+  res.json(status);
 };

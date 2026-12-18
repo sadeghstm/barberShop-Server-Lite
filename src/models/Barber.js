@@ -11,6 +11,8 @@ const barberSchema = new Schema(
     isOwner: { type: Boolean, default: false },
     isActive: { type: Boolean, default: true },
     displayName: { type: String, trim: true, maxlength: 80, default: '' },
+    ratingAverage: { type: Number, min: 0, max: 5, default: 0 },
+    ratingCount: { type: Number, min: 0, default: 0 },
   },
   { collection: 'barbers', timestamps: true, versionKey: false },
 );

@@ -14,5 +14,7 @@ router.use('/api/appointments', require('./appointments'));
 router.use('/api/locations', require('./locations'));
 router.use('/api/wallet', require('./wallet'));
 router.use('/api/audit-logs', require('./audit'));
+router.use('/api/notifications', require('./notifications'));
+router.use('/api/reviews', require('./reviews'));
 
 module.exports = router;

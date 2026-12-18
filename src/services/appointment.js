@@ -16,6 +16,7 @@ const {
   PAYMENT_METHOD,
   WALLET_TX_TYPE,
   APPOINTMENT_SOURCE,
+  NOTIFICATION_TYPE,
 } = require('../constants/enums');
 const { dayRange, dayKeyOfTehran } = require('../helpers/dayRange');
 const { isWithinWorkingSchedule, computeAvailableSlots } = require('../helpers/schedule');
@@ -31,6 +32,7 @@ const lockService = require('./lock');
 const userService = require('./user');
 const visitService = require('./visit');
 const walletService = require('./wallet');
+const notificationService = require('./notification');
 
 const MINUTE = 60 * 1000;
 const DAY = 24 * 60 * MINUTE;
@@ -309,6 +311,14 @@ async function pay(appointment, { outcome = 'success', method = PAYMENT_METHOD.G
     if (typeof Appointment.find === 'function' && appointment.barberId && appointment.start) {
       await visitService.recalculateBarberDay(appointment.barberId, dayKeyOfTehran(appointment.start), { now: nowDate });
     }
+    await notificationService.notifySafe(customerId, {
+      type: NOTIFICATION_TYPE.APPOINTMENT_CONFIRMED,
+      title: 'تایید قطعی نوبت',
+      message: 'بیعانه نوبت شما از کیف پول پرداخت شد و نوبت تایید گردید.',
+      appointmentId: appointment._id,
+      shopId: appointment.shopId?._id ?? appointment.shopId ?? null,
+      meta: { method: PAYMENT_METHOD.WALLET, depositAmount },
+    });
     return appointment;
   }
 
@@ -351,6 +361,20 @@ async function pay(appointment, { outcome = 'success', method = PAYMENT_METHOD.G
 
   if (typeof Appointment.find === 'function' && appointment.barberId && appointment.start) {
     await visitService.recalculateBarberDay(appointment.barberId, dayKeyOfTehran(appointment.start), { now: nowDate });
+  }
+
+  if (outcome === 'success') {
+    const customerId = appointment.customerId?._id ?? appointment.customerId;
+    if (customerId) {
+      await notificationService.notifySafe(customerId, {
+        type: NOTIFICATION_TYPE.APPOINTMENT_CONFIRMED,
+        title: 'تایید قطعی نوبت',
+        message: 'پرداخت بیعانه نوبت شما با موفقیت انجام شد و نوبت تایید گردید.',
+        appointmentId: appointment._id,
+        shopId: appointment.shopId?._id ?? appointment.shopId ?? null,
+        meta: { method: PAYMENT_METHOD.GATEWAY, depositAmount: appointment.depositAmount || 0 },
+      });
+    }
   }
 
   return appointment;

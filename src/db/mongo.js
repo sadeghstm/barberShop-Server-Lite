@@ -288,6 +288,8 @@ function setupInMemoryModels() {
       workingHours: defaultWorkingHours(),
       holidays: [],
       priceVisibility: 'loggedInOnly',
+      ratingAverage: 0,
+      ratingCount: 0,
       isActive: true,
     }),
   });
@@ -296,7 +298,7 @@ function setupInMemoryModels() {
       { name: 'userId_1', fields: ['userId'], when: (d) => Boolean(d.isActive) },
       { name: 'one_active_owner_per_shop', fields: ['shopId'], when: (d) => Boolean(d.isOwner && d.isActive) },
     ],
-    defaults: () => ({ isOwner: false, isActive: true, displayName: '' }),
+    defaults: () => ({ isOwner: false, isActive: true, displayName: '', ratingAverage: 0, ratingCount: 0 }),
   });
   attachMockToModel(models.Service, {
     unique: [{ name: 'title_1', fields: ['title'] }],
@@ -340,6 +342,13 @@ function setupInMemoryModels() {
   });
   attachMockToModel(models.WalletTransaction, {
     defaults: () => ({ appointmentId: null, description: '', ref: '', createdBy: null }),
+  });
+  attachMockToModel(models.Notification, {
+    defaults: () => ({ appointmentId: null, shopId: null, meta: {}, isRead: false, readAt: null }),
+  });
+  attachMockToModel(models.Review, {
+    unique: [{ name: 'appointmentId_1', fields: ['appointmentId'] }],
+    defaults: () => ({ comment: '', reply: null }),
   });
 }
 

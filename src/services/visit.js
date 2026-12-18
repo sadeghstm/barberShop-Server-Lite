@@ -4,7 +4,7 @@ const Appointment = require('../models/Appointment');
 const Barber = require('../models/Barber');
 const Shop = require('../models/Shop');
 const { config } = require('../config');
-const { APPOINTMENT_STATUS, PAYMENT_STATUS } = require('../constants/enums');
+const { APPOINTMENT_STATUS, PAYMENT_STATUS, NOTIFICATION_TYPE } = require('../constants/enums');
 const { dayRange, dayKeyOfTehran } = require('../helpers/dayRange');
 const {
   normalizeWorkingHours,
@@ -15,10 +15,12 @@ const {
 } = require('../helpers/schedule');
 const { assertTransition } = require('../helpers/appointmentFlow');
 const { recalculateDayEstimates } = require('../helpers/estimates');
+const { summarizeBarberQueue } = require('../helpers/queueStatus');
 const { AppError } = require('../helpers/AppError');
 const { logger } = require('../helpers/logger');
 const v = require('../helpers/validate');
 const lockService = require('./lock');
+const notificationService = require('./notification');
 
 function closingEndForDay(shop, dayKey) {
   if (!shop) return { closingTime: null, shopCloseEnd: null };
@@ -113,8 +115,23 @@ async function recalculateBarberDay(barberId, dayKey, { now = new Date(), shop: 
         newEstimatedStart: n.newEstimatedStart,
         delayMinutes: n.delayMinutes,
       },
-      'delay notification queued (mock)',
+      'delay notification queued',
     );
+    if (n.customerId) {
+      const clock = notificationService.formatTehranClock(n.newEstimatedStart);
+      await notificationService.notifySafe(n.customerId, {
+        type: NOTIFICATION_TYPE.APPOINTMENT_DELAYED,
+        title: 'تغییر زمان تخمینی نوبت',
+        message: `به دلیل تاخیر صف، زمان تخمینی شروع نوبت شما به ساعت ${clock} تغییر یافت (${n.delayMinutes} دقیقه تاخیر).`,
+        appointmentId: n.appointmentId,
+        shopId: shop?._id ?? barber?.shopId ?? shopId ?? null,
+        meta: {
+          newEstimatedStart: n.newEstimatedStart,
+          delayMinutes: n.delayMinutes,
+        },
+        sendSms: true,
+      });
+    }
   }
 
   if (overtimeAppointments.length > 0) {
@@ -294,7 +311,7 @@ async function markNoShow(appointment, { now = new Date() } = {}) {
     assertTransition(appointment.status, APPOINTMENT_STATUS.NO_SHOW);
   }
 
-  return withBarberDayLock(
+  const saved = await withBarberDayLock(
     appointment,
     async () => {
       appointment.status = APPOINTMENT_STATUS.NO_SHOW;
@@ -304,6 +321,19 @@ async function markNoShow(appointment, { now = new Date() } = {}) {
     },
     { now },
   );
+
+  const customerId = appointment.customerId?._id ?? appointment.customerId;
+  if (customerId) {
+    await notificationService.notifySafe(customerId, {
+      type: NOTIFICATION_TYPE.APPOINTMENT_NO_SHOW,
+      title: 'ثبت عدم حضور در نوبت',
+      message: 'نوبت شما به‌دلیل عدم حضور در زمان مقرر به وضعیت عدم حضور تغییر یافت.',
+      appointmentId: appointment._id,
+      shopId: appointment.shopId?._id ?? appointment.shopId ?? null,
+    });
+  }
+
+  return saved;
 }
 
 async function revertNoShow(appointment, { now = new Date() } = {}) {
@@ -315,7 +345,7 @@ async function revertNoShow(appointment, { now = new Date() } = {}) {
     );
   }
 
-  return withBarberDayLock(
+  const saved = await withBarberDayLock(
     appointment,
     async () => {
       appointment.status = APPOINTMENT_STATUS.ARRIVED;
@@ -326,11 +356,51 @@ async function revertNoShow(appointment, { now = new Date() } = {}) {
     },
     { now },
   );
+
+  const customerId = appointment.customerId?._id ?? appointment.customerId;
+  if (customerId) {
+    await notificationService.notifySafe(customerId, {
+      type: NOTIFICATION_TYPE.APPOINTMENT_NO_SHOW_REVERTED,
+      title: 'بازگردانی نوبت به صف',
+      message: 'وضعیت عدم حضور نوبت شما لغو شد و حضور شما در صف ثبت گردید.',
+      appointmentId: appointment._id,
+      shopId: appointment.shopId?._id ?? appointment.shopId ?? null,
+    });
+  }
+
+  return saved;
+}
+
+async function getBarberQueueStatus({ shopId, barberId, now = new Date() }) {
+  const shop = await Shop.findOne({ _id: shopId, isActive: true });
+  if (!shop) throw AppError.notFound('آرایشگاه یافت نشد');
+
+  const barber = await Barber.findOne({ _id: barberId, shopId, isActive: true });
+  if (!barber) throw AppError.notFound('آرایشگر یافت نشد');
+
+  const nowDate = new Date(now);
+  const dayKey = dayKeyOfTehran(nowDate);
+  const { from, to } = dayRange(dayKey);
+  const { closingTime, shopCloseEnd } = closingEndForDay(shop, dayKey);
+
+  const appointments = await Appointment.find({
+    barberId,
+    start: { $gte: from, $lt: to },
+  });
+
+  return summarizeBarberQueue({
+    appointments,
+    now: nowDate,
+    shopCloseEnd,
+    closingTime,
+    date: dayKey,
+  });
 }
 
 module.exports = {
   closingEndForDay,
   recalculateBarberDay,
+  getBarberQueueStatus,
   markArrived,
   startVisit,
   finishVisit,

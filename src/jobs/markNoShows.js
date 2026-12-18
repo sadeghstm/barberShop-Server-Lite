@@ -2,11 +2,12 @@
 
 const Appointment = require('../models/Appointment');
 const { config } = require('../config');
-const { APPOINTMENT_STATUS, CANCEL_REQUEST_STATUS } = require('../constants/enums');
+const { APPOINTMENT_STATUS, CANCEL_REQUEST_STATUS, NOTIFICATION_TYPE } = require('../constants/enums');
 const { dayKeyOfTehran } = require('../helpers/dayRange');
 const { noShowDeadline } = require('../helpers/estimates');
 const auditService = require('../services/audit');
 const visitService = require('../services/visit');
+const notificationService = require('../services/notification');
 const { createPeriodicJob } = require('./every');
 
 async function markNoShowsOnce({ now = new Date(), graceMinutes = config.noShowGraceMinutes } = {}) {
@@ -51,6 +52,17 @@ async function markNoShowsOnce({ now = new Date(), graceMinutes = config.noShowG
       });
     } catch {
       // Do not fail batch auto-noShow if audit logging fails
+    }
+
+    const customerId = appt.customerId?._id ?? appt.customerId;
+    if (customerId) {
+      await notificationService.notifySafe(customerId, {
+        type: NOTIFICATION_TYPE.APPOINTMENT_NO_SHOW,
+        title: 'ثبت خودکار عدم حضور',
+        message: 'به دلیل عدم مراجعه پس از مهلت مجاز، نوبت شما در وضعیت عدم حضور ثبت شد.',
+        appointmentId: appt._id,
+        shopId: appt.shopId?._id ?? appt.shopId ?? null,
+      });
     }
 
     if (appt.barberId && appt.start) {

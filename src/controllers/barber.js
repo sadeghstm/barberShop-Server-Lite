@@ -12,6 +12,8 @@ const view = (b, includePrivate = false) => ({
   displayName: b.displayName,
   isOwner: b.isOwner,
   isActive: b.isActive,
+  ratingAverage: b.ratingAverage ?? 0,
+  ratingCount: b.ratingCount ?? 0,
   ...(includePrivate && b.userId?.mobile && { mobile: b.userId.mobile }),
   ...(includePrivate && { userId: b.userId?._id ?? b.userId }),
 });

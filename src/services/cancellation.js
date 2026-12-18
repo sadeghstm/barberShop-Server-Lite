@@ -10,6 +10,7 @@ const {
   CANCELLATION_BY,
   REFUND_DESTINATION,
   WALLET_TX_TYPE,
+  NOTIFICATION_TYPE,
 } = require('../constants/enums');
 const { ROLES } = require('../constants/roles');
 const { isPlatformStaff } = require('../helpers/roles');
@@ -20,6 +21,7 @@ const v = require('../helpers/validate');
 const lockService = require('./lock');
 const visitService = require('./visit');
 const walletService = require('./wallet');
+const notificationService = require('./notification');
 
 const CUSTOMER_CANCELLABLE_STATUSES = new Set([
   APPOINTMENT_STATUS.HELD,
@@ -248,14 +250,24 @@ async function requestCancelByShop(appointment, { actorUserId, reason, now = new
 
   await persistAppointment(appointment, { cancelRequest: appointment.cancelRequest });
 
+  const customerId = idOf(appointment.customerId);
   logger.info(
     {
       appointmentId: appointment._id,
-      customerId: idOf(appointment.customerId),
+      customerId,
       reason: cleanReason,
     },
-    'cancel request notification queued (mock)',
+    'cancel request notification queued',
   );
+  await notificationService.notifySafe(customerId, {
+    type: NOTIFICATION_TYPE.CANCEL_REQUEST_RECEIVED,
+    title: 'درخواست لغو از سوی آرایشگاه',
+    message: `آرایشگاه درخواست لغو نوبت شما را ثبت کرده است (علت: ${cleanReason}). در صورت تایید، بیعانه شما بازگردانده می‌شود.`,
+    appointmentId: appointment._id,
+    shopId: idOf(appointment.shopId),
+    meta: { reason: cleanReason },
+    sendSms: true,
+  });
 
   return { appointment, immediate: false };
 }
@@ -302,6 +314,19 @@ async function respondCancelRequest(appointment, { actorUserId, decision, refund
     appointment.cancelRequest.respondedBy = actorUserId ?? null;
     appointment.cancelRequest.respondedAt = at;
     await persistAppointment(appointment, { cancelRequest: appointment.cancelRequest });
+
+    const reqTargetUserId = idOf(appointment.cancelRequest.requestedBy);
+    if (reqTargetUserId) {
+      await notificationService.notifySafe(reqTargetUserId, {
+        type: NOTIFICATION_TYPE.CANCEL_REQUEST_RESPONDED,
+        title: 'پاسخ مشتری به درخواست لغو',
+        message: 'مشتری درخواست لغو نوبت را رد کرد و نوبت همچنان فعال است.',
+        appointmentId: appointment._id,
+        shopId: idOf(appointment.shopId),
+        meta: { decision: 'reject' },
+      });
+    }
+
     return { appointment, cancelled: false };
   }
 
@@ -346,6 +371,18 @@ async function respondCancelRequest(appointment, { actorUserId, decision, refund
         cancelRequest: appointment.cancelRequest,
         cancellation: appointment.cancellation,
       });
+
+      const reqTargetUserId = idOf(appointment.cancelRequest.requestedBy);
+      if (reqTargetUserId) {
+        await notificationService.notifySafe(reqTargetUserId, {
+          type: NOTIFICATION_TYPE.CANCEL_REQUEST_RESPONDED,
+          title: 'تایید درخواست لغو توسط مشتری',
+          message: 'مشتری درخواست لغو نوبت را پذیرفت و نوبت لغو شد.',
+          appointmentId: appointment._id,
+          shopId: idOf(appointment.shopId),
+          meta: { decision: 'accept' },
+        });
+      }
 
       return { appointment, cancelled: true, depositRefunded, refundAmount, refundDestination };
     },
@@ -409,14 +446,26 @@ async function emergencyCancel(appointment, { actorRole, reason, refundTo = REFU
         cancellation: appointment.cancellation,
       });
 
+      const customerId = idOf(appointment.customerId);
       logger.warn(
         {
           appointmentId: appointment._id,
-          customerId: idOf(appointment.customerId),
+          customerId,
           reason: cleanReason,
         },
-        'emergency cancellation SMS queued (mock)',
+        'emergency cancellation notification queued',
       );
+      await notificationService.notifySafe(customerId, {
+        type: NOTIFICATION_TYPE.APPOINTMENT_EMERGENCY_CANCELLED,
+        title: 'لغو اضطراری نوبت',
+        message: depositRefunded
+          ? `نوبت شما به علت اضطراری لغو شد (${cleanReason}) و مبلغ ${refundAmount} تومان به کیف پول شما بازگشت داده شد.`
+          : `نوبت شما به علت اضطراری لغو شد (${cleanReason}).`,
+        appointmentId: appointment._id,
+        shopId: idOf(appointment.shopId),
+        meta: { reason: cleanReason, depositRefunded, refundAmount, refundDestination },
+        sendSms: true,
+      });
 
       return { appointment, depositRefunded, refundAmount, refundDestination };
     },
@@ -481,14 +530,26 @@ async function bulkEmergencyCancel(appointments, { actorRole, reason, refundTo =
 
     cancelledCount += 1;
 
+    const customerId = idOf(appt.customerId);
     logger.warn(
       {
         appointmentId: appt._id,
-        customerId: idOf(appt.customerId),
+        customerId,
         reason: cleanReason,
       },
-      'emergency cancellation SMS queued (mock)',
+      'emergency cancellation notification queued',
     );
+    await notificationService.notifySafe(customerId, {
+      type: NOTIFICATION_TYPE.APPOINTMENT_EMERGENCY_CANCELLED,
+      title: 'لغو اضطراری نوبت',
+      message: depositRefunded
+        ? `نوبت شما به علت اضطراری لغو شد (${cleanReason}) و مبلغ ${refundAmount} تومان به کیف پول شما بازگشت داده شد.`
+        : `نوبت شما به علت اضطراری لغو شد (${cleanReason}).`,
+      appointmentId: appt._id,
+      shopId: idOf(appt.shopId),
+      meta: { reason: cleanReason, depositRefunded, refundAmount, refundDestination },
+      sendSms: true,
+    });
 
     const barberId = idOf(appt.barberId);
     const shopId = idOf(appt.shopId);
