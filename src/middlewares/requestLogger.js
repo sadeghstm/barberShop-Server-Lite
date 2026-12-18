@@ -2,7 +2,7 @@
 
 const { logger } = require('../helpers/logger');
 
-const IGNORED_PATHS = ['/health', '/health/ready'];
+const IGNORED_PATHS = ['/health', '/health/ready', '/favicon.ico'];
 
 function requestLogger(req, res, next) {
   if (IGNORED_PATHS.includes(req.path)) return next();

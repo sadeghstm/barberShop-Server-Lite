@@ -80,6 +80,11 @@ function loadConfig(env = process.env) {
     smsEnabled,
     devOtpCode: smsEnabled ? undefined : env.DEV_OTP_CODE || '12345',
     depositPercent: int('DEPOSIT_PERCENT', 15, { min: 0, max: 100 }),
+    holdTtlMinutes: int('HOLD_TTL_MINUTES', 10, { min: 1, max: 60 }),
+    noShowGraceMinutes: int('NO_SHOW_GRACE_MINUTES', 5, { min: 1, max: 60 }),
+    delayNotifyThresholdMinutes: int('DELAY_NOTIFY_THRESHOLD_MINUTES', 10, { min: 1, max: 120 }),
+    customerFreeCancelHours: int('CUSTOMER_FREE_CANCEL_HOURS', 2, { min: 0, max: 72 }),
+    jobsEnabled: !isTest && env.JOBS_ENABLED !== 'false',
     iranLocationsBaseUrl: (env.IRAN_LOCATIONS_BASE_URL || 'https://iran-locations-api.ir/api/v1/fa').replace(/\/+$/, ''),
   };
 

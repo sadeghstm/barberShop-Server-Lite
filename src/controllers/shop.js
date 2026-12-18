@@ -6,6 +6,13 @@ const { isPlatformStaff } = require('../helpers/roles');
 const { AppError } = require('../helpers/AppError');
 const shopService = require('../services/shop');
 
+const {
+  PRICE_VISIBILITIES,
+  normalizeWorkingHours,
+  validateWorkingHours,
+  validateHolidays,
+} = require('../helpers/schedule');
+
 const view = (s, owner) => ({
   id: s._id,
   name: s.name,
@@ -14,6 +21,9 @@ const view = (s, owner) => ({
   city: s.city ?? '',
   address: s.address ?? '',
   phone: s.phone ?? '',
+  priceVisibility: PRICE_VISIBILITIES.includes(s.priceVisibility) ? s.priceVisibility : 'loggedInOnly',
+  workingHours: normalizeWorkingHours(s.workingHours),
+  holidays: Array.isArray(s.holidays) ? s.holidays.map((h) => ({ date: h.date, reason: h.reason ?? '' })) : [],
   isActive: s.isActive,
   ...(owner !== undefined && { owner }),
 });
@@ -74,23 +84,55 @@ exports.update = async (req, res) => {
   if (b.city !== undefined) changes.city = v.string(b.city, 'city', { min: 0, max: 60 });
   if (b.address !== undefined) changes.address = v.string(b.address, 'address', { min: 0, max: 300 });
   if (b.phone !== undefined) changes.phone = v.string(b.phone, 'phone', { min: 0, max: 20 });
-  await shopService.update(shop, changes);
-  await req.audit({ action: 'shop.update', entityType: 'shops', entityId: shop._id, before, after: view(shop) });
-  res.json({ shop: view(shop) });
+  if (b.workingHours !== undefined) changes.workingHours = validateWorkingHours(b.workingHours);
+  if (b.holidays !== undefined) changes.holidays = validateHolidays(b.holidays);
+  if (b.priceVisibility !== undefined) {
+    changes.priceVisibility = v.oneOf(b.priceVisibility, 'priceVisibility', PRICE_VISIBILITIES);
+  }
+  const forceCancel = b.forceCancel === true || req.query.forceCancel === 'true';
+  const cancelReason = b.cancelReason ?? req.query.cancelReason;
+
+  const { cancelledAppointments, refundedCount, totalRefundAmount } = await shopService.update(shop, changes, {
+    forceCancel,
+    cancelReason,
+    actorRole: req.auth?.roles,
+  });
+
+  if (forceCancel && cancelledAppointments > 0) {
+    await req.audit({
+      action: 'shop.scheduleForceCancel',
+      entityType: 'shops',
+      entityId: shop._id,
+      before,
+      after: view(shop),
+      meta: { cancelReason, cancelledAppointments, refundedCount, totalRefundAmount },
+    });
+  } else {
+    await req.audit({ action: 'shop.update', entityType: 'shops', entityId: shop._id, before, after: view(shop) });
+  }
+  res.json({
+    shop: view(shop),
+    ...(cancelledAppointments > 0 && { cancelledAppointments, refundedCount, totalRefundAmount }),
+  });
 };
 
 exports.remove = async (req, res) => {
   const shop = await shopService.getOrThrow(v.objectId(req.params.shopId, 'shopId'));
   const before = view(shop);
   const forceCancel = req.query.forceCancel === 'true' || req.body?.forceCancel === true;
-  const { cancelledAppointments } = await shopService.deactivate(shop, { forceCancel });
+  const cancelReason = req.body?.cancelReason ?? req.query.cancelReason;
+  const { cancelledAppointments } = await shopService.deactivate(shop, {
+    forceCancel,
+    cancelReason,
+    actorRole: req.auth?.roles,
+  });
   await req.audit({
     action: 'shop.deactivate',
     entityType: 'shops',
     entityId: shop._id,
     before,
     after: view(shop),
-    meta: { forceCancel, cancelledAppointments },
+    meta: { forceCancel, cancelReason, cancelledAppointments },
   });
   res.json({ shop: view(shop), cancelledAppointments });
 };

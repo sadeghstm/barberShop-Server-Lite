@@ -62,14 +62,19 @@ exports.remove = async (req, res) => {
   const barber = await barberService.getInShopOrThrow(shopId, v.objectId(req.params.barberId, 'barberId'));
   const before = view(barber);
   const forceCancel = req.query.forceCancel === 'true' || req.body?.forceCancel === true;
-  const { cancelledAppointments } = await barberService.deactivate(barber, { forceCancel });
+  const cancelReason = req.body?.cancelReason ?? req.query.cancelReason;
+  const { cancelledAppointments } = await barberService.deactivate(barber, {
+    forceCancel,
+    cancelReason,
+    actorRole: req.auth?.roles,
+  });
   await req.audit({
     action: 'barber.deactivate',
     entityType: 'barbers',
     entityId: barber._id,
     before,
     after: view(barber),
-    meta: { forceCancel, cancelledAppointments },
+    meta: { forceCancel, cancelReason, cancelledAppointments },
   });
   res.json({ barber: view(barber, true), cancelledAppointments });
 };

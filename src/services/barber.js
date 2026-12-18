@@ -1,10 +1,11 @@
 'use strict';
 
 const Barber = require('../models/Barber');
-const Appointment = require('../models/Appointment');
-const { ACTIVE_APPOINTMENT_STATUSES, APPOINTMENT_STATUS, PAYMENT_STATUS } = require('../constants/enums');
 const { AppError } = require('../helpers/AppError');
+const v = require('../helpers/validate');
 const userService = require('./user');
+const blockers = require('./blockers');
+const cancellationService = require('./cancellation');
 
 async function getInShopOrThrow(shopId, barberId) {
   const barber = await Barber.findOne({ _id: barberId, shopId });
@@ -43,32 +44,30 @@ async function update(barber, changes) {
   return barber.save();
 }
 
-async function deactivate(barber, { forceCancel = false } = {}) {
+async function deactivate(barber, { forceCancel = false, cancelReason, actorRole } = {}) {
   if (barber.isOwner) throw AppError.conflict('مالک آرایشگاه را نمی‌شود حذف کرد؛ ابتدا مالکیت را منتقل کنید');
   if (!barber.isActive) return { barber, cancelledAppointments: 0 };
 
-  const futureFilter = {
-    barberId: barber._id,
-    status: { $in: ACTIVE_APPOINTMENT_STATUSES },
-    end: { $gt: new Date() },
-  };
-  const futureCount = await Appointment.countDocuments(futureFilter);
-  if (futureCount > 0 && !forceCancel) {
+  const conflicts = await blockers.findBarberConflicts(barber._id);
+  if (conflicts.length > 0 && !forceCancel) {
     throw AppError.conflict(
-      `این آرایشگر ${futureCount} نوبت فعال آینده دارد. برای حذف همراه با لغو نوبت‌ها، تایید لغو یکجا را ارسال کنید`,
-      { upcomingAppointments: futureCount },
+      `این آرایشگر ${conflicts.length} نوبت فعال آینده دارد. برای حذف همراه با لغو نوبت‌ها، تایید لغو یکجا را ارسال کنید`,
+      blockers.formatBlockerDetails(conflicts),
       'HAS_UPCOMING_APPOINTMENTS',
     );
   }
 
   let cancelledAppointments = 0;
-  if (futureCount > 0) {
-    await Appointment.updateMany(
-      { ...futureFilter, paymentStatus: PAYMENT_STATUS.PAID },
-      { $set: { status: APPOINTMENT_STATUS.CANCELLED, paymentStatus: PAYMENT_STATUS.REFUNDED } },
-    );
-    await Appointment.updateMany(futureFilter, { $set: { status: APPOINTMENT_STATUS.CANCELLED } });
-    cancelledAppointments = futureCount;
+  if (conflicts.length > 0) {
+    const reason =
+      cancelReason !== undefined && String(cancelReason).trim() !== ''
+        ? v.string(cancelReason, 'cancelReason', { min: 5, max: 300 })
+        : 'حذف آرایشگر از آرایشگاه';
+    const bulkRes = await cancellationService.bulkEmergencyCancel(conflicts, {
+      actorRole,
+      reason,
+    });
+    cancelledAppointments = bulkRes.cancelledCount;
   }
 
   barber.isActive = false;

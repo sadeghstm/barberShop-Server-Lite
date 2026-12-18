@@ -1,24 +1,31 @@
 'use strict';
 
 const v = require('../helpers/validate');
+const shopService = require('../services/shop');
 const barberService = require('../services/barber');
 const offerService = require('../services/barberService');
 
-const view = (o, includePrice = true) => ({
+const view = (o, priceVisible = true) => ({
   serviceId: o.serviceId?._id ?? o.serviceId,
   title: o.serviceId?.title,
-  price: includePrice ? o.price : null,
   durationMinutes: o.durationMinutes,
   isActive: o.isActive,
+  priceHidden: !priceVisible,
+  ...(priceVisible && { price: o.price }),
 });
 
 const barberOf = (req) => barberService.getInShopOrThrow(v.objectId(req.params.shopId, 'shopId'), v.objectId(req.params.barberId, 'barberId'));
 
 exports.list = async (req, res) => {
-  const barber = await barberOf(req);
+  const shopId = v.objectId(req.params.shopId, 'shopId');
+  const shop = await shopService.getActiveOrThrow(shopId);
+  const barber = await barberService.getInShopOrThrow(shopId, v.objectId(req.params.barberId, 'barberId'));
   const items = await offerService.list(barber._id);
-  const isAuthenticated = Boolean(req.auth || req.user);
-  res.json({ items: items.map((o) => view(o, isAuthenticated)) });
+  const priceVisible = shop.priceVisibility === 'public' || Boolean(req.auth || req.user);
+  res.json({
+    priceVisible,
+    items: items.map((o) => view(o, priceVisible)),
+  });
 };
 
 exports.set = async (req, res) => {
@@ -29,12 +36,33 @@ exports.set = async (req, res) => {
     durationMinutes: v.int(req.body?.durationMinutes, 'durationMinutes', { min: 5, max: 480, multipleOf: 5 }),
   });
   await req.audit({ action: 'barberService.set', entityType: 'barberServices', entityId: offer._id, after: offer });
-  res.json({ service: view(offer) });
+  res.json({ service: view(offer, true) });
 };
 
 exports.remove = async (req, res) => {
   const barber = await barberOf(req);
-  const offer = await offerService.remove(barber._id, v.objectId(req.params.serviceId, 'serviceId'));
-  await req.audit({ action: 'barberService.remove', entityType: 'barberServices', entityId: offer._id, after: offer });
-  res.json({ service: view(offer) });
+  const forceCancel = req.query.forceCancel === 'true' || req.body?.forceCancel === true;
+  const cancelReason = req.body?.cancelReason ?? req.query.cancelReason;
+  const { offer, cancelledAppointments, refundedCount, totalRefundAmount } = await offerService.remove(
+    barber._id,
+    v.objectId(req.params.serviceId, 'serviceId'),
+    {
+      forceCancel,
+      cancelReason,
+      actorRole: req.auth?.roles,
+    },
+  );
+  await req.audit({
+    action: 'barberService.remove',
+    entityType: 'barberServices',
+    entityId: offer._id,
+    after: offer,
+    meta: { forceCancel, cancelReason, cancelledAppointments, refundedCount, totalRefundAmount },
+  });
+  res.json({
+    service: view(offer, true),
+    cancelledAppointments,
+    ...(cancelledAppointments > 0 && { refundedCount, totalRefundAmount }),
+  });
 };
+

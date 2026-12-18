@@ -12,6 +12,7 @@ const userSchema = new Schema(
     mobile: { type: String, required: true, match: MOBILE_PATTERN, immutable: true },
     name: { type: String, trim: true, maxlength: 80, default: '' },
     roles: { type: [{ type: String, enum: Object.values(ROLES) }], default: [ROLES.CUSTOMER] },
+    walletBalance: { type: Number, min: 0, default: 0 },
     isActive: { type: Boolean, default: true },
   },
   { collection: 'users', timestamps: true, versionKey: false },

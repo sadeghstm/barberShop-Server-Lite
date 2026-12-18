@@ -19,6 +19,7 @@ async function buildAuthContext(user, activeRoleHint = ROLES.CUSTOMER) {
     userId: user._id,
     mobile: user.mobile,
     name: user.name,
+    walletBalance: user.walletBalance ?? 0,
     role: primaryRole(roles),
     activeRole,
     roles,

@@ -30,6 +30,7 @@ const authView = (a) => ({
   id: a.userId,
   mobile: a.mobile,
   name: a.name,
+  walletBalance: a.walletBalance ?? 0,
   role: a.role,
   activeRole: a.activeRole,
   roles: a.roles,

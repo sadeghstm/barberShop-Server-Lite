@@ -8,6 +8,7 @@ const view = (u, barber) => ({
   id: u._id,
   mobile: u.mobile,
   name: u.name,
+  walletBalance: u.walletBalance ?? 0,
   roles: u.roles,
   isActive: u.isActive,
   ...(barber !== undefined && { barber }),
@@ -45,7 +46,8 @@ exports.deactivate = async (req, res) => {
   const user = await userService.getOrThrow(id);
   const before = view(user);
   const forceCancel = req.query.forceCancel === 'true' || req.body?.forceCancel === true;
-  await userService.setActive(user, false, { forceCancel });
+  const cancelReason = req.body?.cancelReason ?? req.query.cancelReason;
+  await userService.setActive(user, false, { forceCancel, cancelReason, actorRole: req.auth?.roles });
   await req.audit({ action: 'user.deactivate', entityType: 'users', entityId: user._id, before, after: view(user) });
   res.json({ user: view(user) });
 };
@@ -57,7 +59,8 @@ exports.setActive = async (req, res) => {
   const user = await userService.getOrThrow(id);
   const before = view(user);
   const forceCancel = req.body?.forceCancel === true;
-  await userService.setActive(user, isActive, { forceCancel });
+  const cancelReason = req.body?.cancelReason ?? req.query.cancelReason;
+  await userService.setActive(user, isActive, { forceCancel, cancelReason, actorRole: req.auth?.roles });
   await req.audit({
     action: isActive ? 'user.activate' : 'user.deactivate',
     entityType: 'users',

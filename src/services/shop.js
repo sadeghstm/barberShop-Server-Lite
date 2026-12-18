@@ -2,11 +2,12 @@
 
 const Shop = require('../models/Shop');
 const Barber = require('../models/Barber');
-const Appointment = require('../models/Appointment');
-const { ACTIVE_APPOINTMENT_STATUSES, APPOINTMENT_STATUS, PAYMENT_STATUS } = require('../constants/enums');
 const { normalizePersian } = require('../helpers/text');
 const { AppError } = require('../helpers/AppError');
+const v = require('../helpers/validate');
 const userService = require('./user');
+const blockers = require('./blockers');
+const cancellationService = require('./cancellation');
 
 const DUPLICATE_KEY = 11000;
 
@@ -88,40 +89,67 @@ async function list({ province, city, includeInactive = false, page, limit }) {
   return { items: withOwners, total, page, limit };
 }
 
-async function update(shop, changes) {
+async function update(shop, changes, { forceCancel = false, cancelReason, actorRole } = {}) {
   if (!shop.isActive) throw AppError.conflict('آرایشگاه غیرفعال قابل ویرایش نیست؛ ابتدا آن را فعال کنید');
+
+  let bulkCancelResult = { cancelledCount: 0, refundedCount: 0, totalRefundAmount: 0 };
+  if (changes.workingHours !== undefined || changes.holidays !== undefined) {
+    const conflicts = await blockers.findScheduleConflicts(shop, {
+      nextWorkingHours: changes.workingHours,
+      nextHolidays: changes.holidays,
+    });
+    if (conflicts.length > 0 && !forceCancel) {
+      throw AppError.conflict(
+        'تغییر ساعت کاری یا تعطیلی با نوبت‌های آینده تداخل دارد',
+        blockers.formatBlockerDetails(conflicts),
+        'HAS_UPCOMING_APPOINTMENTS',
+      );
+    }
+    if (conflicts.length > 0 && forceCancel) {
+      const reason = v.string(cancelReason, 'cancelReason', { min: 5, max: 300 });
+      bulkCancelResult = await cancellationService.bulkEmergencyCancel(conflicts, {
+        actorRole,
+        reason,
+      });
+    }
+  }
+
   const next = { ...changes };
   if (next.province !== undefined) next.province = normalizePersian(next.province);
   if (next.city !== undefined) next.city = normalizePersian(next.city);
   Object.assign(shop, next);
-  return shop.save();
+  await shop.save();
+  return {
+    shop,
+    cancelledAppointments: bulkCancelResult.cancelledCount,
+    refundedCount: bulkCancelResult.refundedCount,
+    totalRefundAmount: bulkCancelResult.totalRefundAmount,
+  };
 }
 
-async function deactivate(shop, { forceCancel = false } = {}) {
+async function deactivate(shop, { forceCancel = false, cancelReason, actorRole } = {}) {
   if (!shop.isActive) return { shop, cancelledAppointments: 0 };
 
-  const futureFilter = {
-    shopId: shop._id,
-    status: { $in: ACTIVE_APPOINTMENT_STATUSES },
-    end: { $gt: new Date() },
-  };
-  const futureCount = await Appointment.countDocuments(futureFilter);
-  if (futureCount > 0 && !forceCancel) {
+  const conflicts = await blockers.findShopConflicts(shop._id);
+  if (conflicts.length > 0 && !forceCancel) {
     throw AppError.conflict(
-      `این آرایشگاه ${futureCount} نوبت فعال آینده دارد. برای غیرفعال‌سازی همراه با لغو نوبت‌ها، تایید لغو یکجا را ارسال کنید`,
-      { upcomingAppointments: futureCount },
+      `این آرایشگاه ${conflicts.length} نوبت فعال آینده دارد. برای غیرفعال‌سازی همراه با لغو نوبت‌ها، تایید لغو یکجا را ارسال کنید`,
+      blockers.formatBlockerDetails(conflicts),
       'HAS_UPCOMING_APPOINTMENTS',
     );
   }
 
   let cancelledAppointments = 0;
-  if (futureCount > 0) {
-    await Appointment.updateMany(
-      { ...futureFilter, paymentStatus: PAYMENT_STATUS.PAID },
-      { $set: { status: APPOINTMENT_STATUS.CANCELLED, paymentStatus: PAYMENT_STATUS.REFUNDED } },
-    );
-    const res = await Appointment.updateMany(futureFilter, { $set: { status: APPOINTMENT_STATUS.CANCELLED } });
-    cancelledAppointments = futureCount || res.modifiedCount;
+  if (conflicts.length > 0) {
+    const reason =
+      cancelReason !== undefined && String(cancelReason).trim() !== ''
+        ? v.string(cancelReason, 'cancelReason', { min: 5, max: 300 })
+        : 'غیرفعال‌سازی آرایشگاه';
+    const bulkRes = await cancellationService.bulkEmergencyCancel(conflicts, {
+      actorRole,
+      reason,
+    });
+    cancelledAppointments = bulkRes.cancelledCount;
   }
 
   shop.isActive = false;

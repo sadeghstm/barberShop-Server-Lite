@@ -12,5 +12,7 @@ router.use('/api/shops', require('./shops'));
 router.use('/api/services', require('./services'));
 router.use('/api/appointments', require('./appointments'));
 router.use('/api/locations', require('./locations'));
+router.use('/api/wallet', require('./wallet'));
+router.use('/api/audit-logs', require('./audit'));
 
 module.exports = router;

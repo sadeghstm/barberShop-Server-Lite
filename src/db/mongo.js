@@ -55,7 +55,8 @@ function setPath(doc, path, value) {
 
 function matches(doc, filter = {}) {
   return Object.entries(filter).every(([key, cond]) => {
-    if (key === '$or') return cond.some((f) => matches(doc, f));
+    if (key === '$or') return Array.isArray(cond) && cond.some((f) => matches(doc, f));
+    if (key === '$and') return Array.isArray(cond) && cond.every((f) => matches(doc, f));
     return matchesCondition(getPath(doc, key), cond);
   });
 }
@@ -72,15 +73,17 @@ function setupInMemoryModels() {
   const refMap = {
     userId: models.User,
     customerId: models.User,
+    createdBy: models.User,
     shopId: models.Shop,
     barberId: models.Barber,
     serviceId: models.Service,
+    appointmentId: models.Appointment,
   };
 
   let globalSeq = 1;
   const nextObjectId = () => (globalSeq++).toString(16).padStart(24, '0');
 
-  function attachMockToModel(Model, { unique = [], defaults = () => ({}) } = {}) {
+  function attachMockToModel(Model, { unique = [], defaults = () => ({}), onCreate = () => {} } = {}) {
     const rows = [];
 
     function assertUnique(candidate, ignore) {
@@ -124,12 +127,14 @@ function setupInMemoryModels() {
         save: async () => {
           doc.updatedAt = new Date();
           assertUnique(doc, doc);
+          const existing = rows.find((r) => equal(r._id, doc._id));
+          if (existing && existing !== doc) Object.assign(existing, doc);
           return doc;
         },
         set: (changes) => Object.assign(doc, changes),
         toObject: () => ({ ...doc }),
         deleteOne: async () => {
-          const idx = rows.indexOf(doc);
+          const idx = rows.findIndex((r) => equal(r._id, doc._id));
           if (idx !== -1) rows.splice(idx, 1);
         },
         populate: async (spec, selectStr) => populateDoc(doc, spec, selectStr),
@@ -188,6 +193,7 @@ function setupInMemoryModels() {
     Model.create = async (data) => {
       const now = new Date();
       const doc = wrap({ _id: nextObjectId(), createdAt: now, updatedAt: now, ...defaults(), ...data });
+      onCreate(doc);
       assertUnique(doc, null);
       rows.push(doc);
       return doc;
@@ -218,16 +224,24 @@ function setupInMemoryModels() {
         doc = await Model.create({ ...seed, ...(update.$setOnInsert ?? {}) });
         return { matchedCount: 0, modifiedCount: 0, upsertedId: doc._id };
       }
-      const { $set, $setOnInsert, ...plain } = update;
+      const { $set, $setOnInsert, $inc, ...plain } = update;
       for (const [k, v] of Object.entries({ ...plain, ...$set })) setPath(doc, k, v);
+      for (const [k, v] of Object.entries($inc ?? {})) {
+        const cur = Number(getPath(doc, k) ?? 0);
+        setPath(doc, k, cur + Number(v));
+      }
       doc.updatedAt = new Date();
       return { matchedCount: 1, modifiedCount: 1 };
     };
     Model.updateMany = async (filter, update) => {
       const matched = rows.filter((r) => matches(r, filter));
-      const { $set, ...plain } = update;
+      const { $set, $inc, ...plain } = update;
       for (const doc of matched) {
         for (const [k, v] of Object.entries({ ...plain, ...$set })) setPath(doc, k, v);
+        for (const [k, v] of Object.entries($inc ?? {})) {
+          const cur = Number(getPath(doc, k) ?? 0);
+          setPath(doc, k, cur + Number(v));
+        }
         doc.updatedAt = new Date();
       }
       return { matchedCount: matched.length, modifiedCount: matched.length };
@@ -242,8 +256,12 @@ function setupInMemoryModels() {
         doc = await Model.create({ ...seed, ...(update.$setOnInsert ?? {}) });
       }
       const before = wrap({ ...doc });
-      const { $set, $setOnInsert, $addToSet, ...plain } = update;
+      const { $set, $setOnInsert, $addToSet, $inc, ...plain } = update;
       for (const [k, v] of Object.entries({ ...plain, ...$set })) setPath(doc, k, v);
+      for (const [k, v] of Object.entries($inc ?? {})) {
+        const cur = Number(getPath(doc, k) ?? 0);
+        setPath(doc, k, cur + Number(v));
+      }
       for (const [k, v] of Object.entries($addToSet ?? {})) {
         const arr = Array.isArray(doc[k]) ? [...doc[k]] : [];
         if (!arr.includes(v)) arr.push(v);
@@ -257,11 +275,21 @@ function setupInMemoryModels() {
 
   attachMockToModel(models.User, {
     unique: [{ name: 'mobile_1', fields: ['mobile'] }],
-    defaults: () => ({ name: '', roles: ['customer'], isActive: true }),
+    defaults: () => ({ name: '', roles: ['customer'], walletBalance: 0, isActive: true }),
   });
+  const { defaultWorkingHours } = require('../helpers/schedule');
   attachMockToModel(models.Shop, {
     unique: [{ name: 'slug_1', fields: ['slug'] }],
-    defaults: () => ({ province: '', city: '', address: '', phone: '', isActive: true }),
+    defaults: () => ({
+      province: '',
+      city: '',
+      address: '',
+      phone: '',
+      workingHours: defaultWorkingHours(),
+      holidays: [],
+      priceVisibility: 'loggedInOnly',
+      isActive: true,
+    }),
   });
   attachMockToModel(models.Barber, {
     unique: [
@@ -284,16 +312,34 @@ function setupInMemoryModels() {
       walkInName: '',
       walkInMobile: '',
       source: 'online',
+      notifiedStart: null,
+      heldUntil: null,
+      arrivedAt: null,
+      startedAt: null,
+      finishedAt: null,
+      noShowHold: false,
+      finalPrice: null,
+      paidInPerson: null,
       durationMinutes: 30,
       depositAmount: 0,
       paymentStatus: 'unpaid',
+      paymentMethod: 'none',
       paymentRef: '',
       paidAt: null,
-      status: 'booked',
+      status: 'confirmed',
+      cancelRequest: null,
+      cancellation: null,
     }),
+    onCreate: (doc) => {
+      if (!doc.estimatedStart && doc.start) doc.estimatedStart = doc.start;
+      if (!doc.estimatedEnd && doc.end) doc.estimatedEnd = doc.end;
+    },
   });
   attachMockToModel(models.AuditLog, {
     defaults: () => ({ at: new Date() }),
+  });
+  attachMockToModel(models.WalletTransaction, {
+    defaults: () => ({ appointmentId: null, description: '', ref: '', createdBy: null }),
   });
 }
 
@@ -349,5 +395,9 @@ async function disconnectMongo() {
   await mongoose.disconnect();
 }
 
-module.exports = { connectMongo, pingMongo, disconnectMongo };
+function isMongoReady() {
+  return isMockActive || mongoose.connection.readyState === 1;
+}
+
+module.exports = { connectMongo, pingMongo, disconnectMongo, isMongoReady };
 

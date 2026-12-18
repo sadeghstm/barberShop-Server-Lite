@@ -5,6 +5,7 @@ const { logger } = require('./helpers/logger');
 const { connectMongo, disconnectMongo } = require('./db/mongo');
 const { connectRedis, closeRedis } = require('./db/redis');
 const app = require('./app');
+const { startJobs, stopJobs } = require('./jobs');
 
 async function main() {
   await connectMongo();
@@ -12,6 +13,10 @@ async function main() {
 
   const server = app.listen(config.port, '0.0.0.0', () => {
     logger.info({ port: config.port, env: config.env }, 'server listening');
+    if (config.jobsEnabled) {
+      startJobs();
+      logger.info('background jobs started');
+    }
   });
 
   let shuttingDown = false;
@@ -19,6 +24,7 @@ async function main() {
     if (shuttingDown) return;
     shuttingDown = true;
     logger.info({ reason }, 'shutting down');
+    stopJobs();
 
     const forceTimer = setTimeout(() => {
       logger.error('shutdown timed out, forcing exit');

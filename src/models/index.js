@@ -8,4 +8,5 @@ module.exports = {
   BarberService: require('./BarberService'),
   Appointment: require('./Appointment'),
   AuditLog: require('./AuditLog'),
+  WalletTransaction: require('./WalletTransaction'),
 };
