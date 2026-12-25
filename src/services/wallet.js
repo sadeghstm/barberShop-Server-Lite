@@ -1,6 +1,7 @@
 'use strict';
 
 const crypto = require('node:crypto');
+const { config } = require('../config');
 const User = require('../models/User');
 const WalletTransaction = require('../models/WalletTransaction');
 const { isMongoReady } = require('../db/mongo');
@@ -135,6 +136,10 @@ async function debit(
 }
 
 async function topUp(userId, { amount, actorUserId }) {
+  // The current endpoint simulates a top-up; never mint real credit without verified settlement.
+  if (config.isProd) {
+    throw new AppError('درگاه شارژ کیف پول هنوز فعال نیست', { statusCode: 503, code: 'PAYMENT_GATEWAY_UNAVAILABLE' });
+  }
   const validAmount = v.int(amount, 'amount', { min: MIN_TOPUP_AMOUNT, max: MAX_TOPUP_AMOUNT });
   return credit(userId, {
     amount: validAmount,

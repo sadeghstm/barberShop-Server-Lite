@@ -29,7 +29,8 @@ describe('config', () => {
     const c = loadConfig(PROD);
     assert.equal(c.isProd, true);
     assert.equal(c.smsEnabled, false);
-    assert.equal(c.devOtpCode, '12345');
+    assert.equal(c.devOtpCode, undefined);
+    assert.equal(loadConfig({ ...PROD, DEV_OTP_CODE: '54321' }).devOtpCode, undefined);
     assert.equal(c.logLevel, 'info');
   });
 

@@ -24,7 +24,8 @@ function createPeriodicJob(name, fn, { intervalMs = 30_000, lockTtlMs = 25_000 }
         }
         lockAcquired = true;
       } catch (err) {
-        logger.warn({ err, job: name }, 'job redis lock unavailable, running unlocked');
+        logger.warn({ err, job: name }, 'job redis lock unavailable, skipping');
+        return { skipped: true, reason: 'redis_lock_unavailable' };
       }
 
       return await fn(arg);

@@ -20,7 +20,14 @@ const hash = (code) => crypto.createHash('sha256').update(String(code)).digest()
 
 const generateCode = () => config.devOtpCode ?? String(crypto.randomInt(10000, 100000));
 
+function assertOtpAvailable() {
+  if (config.isProd && !config.smsEnabled) {
+    throw new AppError('ارسال کد تایید در حال حاضر در دسترس نیست', { statusCode: 503, code: 'OTP_UNAVAILABLE' });
+  }
+}
+
 async function send(mobile) {
+  assertOtpAvailable();
   const k = keys(mobile);
 
   const acquired = await redis.set(k.cooldown, '1', 'EX', COOLDOWN_SECONDS, 'NX');
@@ -43,6 +50,7 @@ async function send(mobile) {
 }
 
 async function verify(mobile, code) {
+  assertOtpAvailable();
   const k = keys(mobile);
 
   const tries = await redis.incr(k.tries);
@@ -58,7 +66,13 @@ async function verify(mobile, code) {
   if (!crypto.timingSafeEqual(Buffer.from(stored, 'hex'), hash(code))) {
     throw AppError.badRequest('کد نادرست است');
   }
-  await redis.del(k.code, k.tries);
+  // Consume the exact verified value atomically; concurrent verification must not replay it.
+  const consumed = await redis.eval(
+    'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end',
+    1, k.code, stored,
+  );
+  if (consumed !== 1) throw AppError.badRequest('کد منقضی شده یا درخواست نشده است');
+  await redis.del(k.tries);
 }
 
 module.exports = { send, verify, CODE_TTL_SECONDS, COOLDOWN_SECONDS, MAX_TRIES };

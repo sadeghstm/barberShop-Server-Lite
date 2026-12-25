@@ -116,8 +116,9 @@ async function connectRedis() {
     client.on('reconnecting', () => logger.warn('redis reconnecting'));
     activeClient = client;
     logger.info('redis ready');
-  } catch {
+  } catch (err) {
     client.disconnect();
+    if (config.isProd) throw err;
     activeClient = memoryRedis;
     logger.warn('Redis not connected — using in-memory mock');
   } finally {

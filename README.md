@@ -36,3 +36,8 @@ npm test component  # فقط تست‌های کامپوننت (87 تست)
 - **نظرات و امتیازها**: `/api/shops/:shopId/reviews`، `/api/appointments/:id/review`، `/api/reviews/:id`
 - **علاقه‌مندی‌ها**: `/api/favorites/*`
 - **گزارش‌ها و ممیزی**: `/api/shops/:shopId/reports/summary`، `/api/admin/overview`، `/api/shops/:shopId/audit-logs`، `/api/audit-logs`
+
+
+### Production safety
+
+MongoDB and Redis must be reachable at startup; in-memory fallback is development-only. OTP is unavailable in production until SMS is configured (`SMS_ENABLED=true` with Kavenegar credentials). The existing simulated gateway and wallet top-up endpoints return 503 in production until real provider-side payment verification is implemented. Wallet payment from existing credit remains supported. Local/test simulation remains available.

@@ -197,22 +197,22 @@ async function create({ customerId, barberId, serviceId, start, now = new Date()
     throw err;
   }
 
-  const activeHold = await Appointment.exists({
-    customerId,
-    status: { $in: HOLD_STATUSES },
-    heldUntil: { $gt: nowDate },
-  });
-  if (activeHold) {
-    throw AppError.conflict(
-      'شما یک نوبت در انتظار پرداخت دارید؛ ابتدا آن را تکمیل یا لغو کنید',
-      undefined,
-      'ACTIVE_HOLD_EXISTS',
-    );
-  }
-
   const lockKey = `lock:barber:${barberId}:${dayKey}`;
 
-  return lockService.withLock(lockKey, async () => {
+  return lockService.withLock(`lock:customer:${customerId}`, () => lockService.withLock(lockKey, async () => {
+    const activeHold = await Appointment.exists({
+      customerId,
+      status: { $in: HOLD_STATUSES },
+      heldUntil: { $gt: nowDate },
+    });
+    if (activeHold) {
+      throw AppError.conflict(
+        'شما یک نوبت در انتظار پرداخت دارید؛ ابتدا آن را تکمیل یا لغو کنید',
+        undefined,
+        'ACTIVE_HOLD_EXISTS',
+      );
+    }
+
     const clash = await Appointment.exists({
       barberId,
       status: { $in: ACTIVE_APPOINTMENT_STATUSES },
@@ -266,10 +266,13 @@ async function create({ customerId, barberId, serviceId, start, now = new Date()
     }
 
     return created;
-  });
+  }));
 }
 
 async function pay(appointment, { outcome = 'success', method = PAYMENT_METHOD.GATEWAY, now = new Date() } = {}) {
+  if (config.isProd && method === PAYMENT_METHOD.GATEWAY) {
+    throw new AppError('درگاه پرداخت هنوز فعال نیست', { statusCode: 503, code: 'PAYMENT_GATEWAY_UNAVAILABLE' });
+  }
   if (!HOLD_STATUSES.includes(appointment.status)) {
     throw AppError.conflict('این نوبت در انتظار پرداخت نیست');
   }

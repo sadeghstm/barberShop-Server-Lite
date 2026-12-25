@@ -78,7 +78,7 @@ function loadConfig(env = process.env) {
     sessionTtlDays: int('SESSION_TTL_DAYS', 7, { min: 1, max: 90 }),
     cookieSameSite,
     smsEnabled,
-    devOtpCode: smsEnabled ? undefined : env.DEV_OTP_CODE || '12345',
+    devOtpCode: smsEnabled || isProd ? undefined : env.DEV_OTP_CODE || '12345',
     depositPercent: int('DEPOSIT_PERCENT', 15, { min: 0, max: 100 }),
     holdTtlMinutes: int('HOLD_TTL_MINUTES', 10, { min: 1, max: 60 }),
     noShowGraceMinutes: int('NO_SHOW_GRACE_MINUTES', 5, { min: 1, max: 60 }),
