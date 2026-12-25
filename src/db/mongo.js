@@ -350,6 +350,12 @@ function setupInMemoryModels() {
     unique: [{ name: 'appointmentId_1', fields: ['appointmentId'] }],
     defaults: () => ({ comment: '', reply: null }),
   });
+  attachMockToModel(models.BarberLeave, {
+    defaults: () => ({ isFullDay: true, startTime: null, endTime: null, reason: '', createdBy: null }),
+  });
+  attachMockToModel(models.Favorite, {
+    unique: [{ name: 'userId_1_shopId_1', fields: ['userId', 'shopId'] }],
+  });
 }
 
 async function seedDefaultData() {

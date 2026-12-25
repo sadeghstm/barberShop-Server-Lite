@@ -20,6 +20,7 @@ const {
 } = require('../constants/enums');
 const { dayRange, dayKeyOfTehran } = require('../helpers/dayRange');
 const { isWithinWorkingSchedule, computeAvailableSlots } = require('../helpers/schedule');
+const { leavesToBusyIntervals, findOverlappingLeave } = require('../helpers/barberLeave');
 const {
   HOLD_STATUSES,
   assertTransition,
@@ -33,6 +34,7 @@ const userService = require('./user');
 const visitService = require('./visit');
 const walletService = require('./wallet');
 const notificationService = require('./notification');
+const barberLeaveService = require('./barberLeave');
 
 const MINUTE = 60 * 1000;
 const DAY = 24 * 60 * MINUTE;
@@ -139,10 +141,16 @@ async function getAvailableSlots({ shopId, barberId, serviceId, date, excludeApp
     filter._id = { $ne: excludeAppointmentId };
   }
 
-  const rawBusy = await Appointment.find(filter);
-  const busyIntervals = rawBusy.filter((a) => isBlockingAppointment(a, now));
+  const [rawBusy, leaves] = await Promise.all([
+    Appointment.find(filter),
+    barberLeaveService.listForBarberOnDate(barberId, date),
+  ]);
+  const busyIntervals = [
+    ...rawBusy.filter((a) => isBlockingAppointment(a, now)),
+    ...leavesToBusyIntervals(leaves),
+  ];
 
-  return computeAvailableSlots({
+  const result = computeAvailableSlots({
     shop,
     dayKey: date,
     durationMinutes: offer.durationMinutes,
@@ -151,6 +159,18 @@ async function getAvailableSlots({ shopId, barberId, serviceId, date, excludeApp
     leadMinutes: LEAD_TIME_MINUTES,
     stepMinutes: 5,
   });
+
+  const fullDayLeave = leaves.find((l) => l && l.isFullDay);
+  if (fullDayLeave && !result.isClosed) {
+    return {
+      date,
+      durationMinutes: offer.durationMinutes,
+      isClosed: true,
+      closedReason: fullDayLeave.reason ? `آرایشگر در این تاریخ مرخصی است (${fullDayLeave.reason})` : 'آرایشگر در این تاریخ مرخصی است',
+      slots: [],
+    };
+  }
+  return result;
 }
 
 async function create({ customerId, barberId, serviceId, start, now = new Date() }) {
@@ -165,6 +185,18 @@ async function create({ customerId, barberId, serviceId, start, now = new Date()
   const end = new Date(start.getTime() + offer.durationMinutes * MINUTE);
   assertWithinWorkingSchedule(shop, start, end);
 
+  const dayKey = dayKeyOfTehran(start);
+  const leaves = await barberLeaveService.listForBarberOnDate(barberId, dayKey);
+  const clashLeave = findOverlappingLeave({ leaves, start, end });
+  if (clashLeave) {
+    const msg = clashLeave.reason
+      ? `آرایشگر در این زمان مرخصی است (${clashLeave.reason})`
+      : 'آرایشگر در این بازه زمانی مرخصی است';
+    const err = AppError.validation(msg, [{ field: 'start', code: 'BARBER_ON_LEAVE', message: msg }]);
+    err.reasonCode = 'BARBER_ON_LEAVE';
+    throw err;
+  }
+
   const activeHold = await Appointment.exists({
     customerId,
     status: { $in: HOLD_STATUSES },
@@ -178,7 +210,6 @@ async function create({ customerId, barberId, serviceId, start, now = new Date()
     );
   }
 
-  const dayKey = dayKeyOfTehran(start);
   const lockKey = `lock:barber:${barberId}:${dayKey}`;
 
   return lockService.withLock(lockKey, async () => {
@@ -509,6 +540,17 @@ async function reschedule(appointment, { start, serviceId, byCustomer, now = new
   assertWithinWorkingSchedule(shop, nextStart, nextEnd);
 
   const nextDayKey = dayKeyOfTehran(nextStart);
+  const leaves = await barberLeaveService.listForBarberOnDate(appointment.barberId, nextDayKey);
+  const clashLeave = findOverlappingLeave({ leaves, start: nextStart, end: nextEnd });
+  if (clashLeave) {
+    const msg = clashLeave.reason
+      ? `آرایشگر در این زمان مرخصی است (${clashLeave.reason})`
+      : 'آرایشگر در این بازه زمانی مرخصی است';
+    const err = AppError.validation(msg, [{ field: 'start', code: 'BARBER_ON_LEAVE', message: msg }]);
+    err.reasonCode = 'BARBER_ON_LEAVE';
+    throw err;
+  }
+
   const lockKey = `lock:barber:${appointment.barberId}:${nextDayKey}`;
 
   return lockService.withLock(lockKey, async () => {

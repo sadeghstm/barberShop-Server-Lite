@@ -4,6 +4,7 @@ const Appointment = require('../models/Appointment');
 const { dayKeyOfTehran } = require('../helpers/dayRange');
 const { isWithinWorkingSchedule } = require('../helpers/schedule');
 const { activeOverlapFilter, isBlockingAppointment } = require('../helpers/appointmentFlow');
+const { appointmentOverlapsLeave } = require('../helpers/barberLeave');
 
 function futureActiveFilter(baseFilter = {}, now = new Date()) {
   return {
@@ -85,10 +86,16 @@ async function findShopConflicts(shopId, { now = new Date() } = {}) {
   return queryFutureActive({ shopId }, now);
 }
 
+async function findBarberLeaveConflicts(barberId, leave, { now = new Date() } = {}) {
+  const upcoming = await queryFutureActive({ barberId }, now);
+  return upcoming.filter((a) => appointmentOverlapsLeave(a, leave));
+}
+
 module.exports = {
   formatBlockerDetails,
   findScheduleConflicts,
   findBarberServiceConflicts,
   findBarberConflicts,
   findShopConflicts,
+  findBarberLeaveConflicts,
 };

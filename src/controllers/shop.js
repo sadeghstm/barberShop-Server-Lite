@@ -5,6 +5,7 @@ const { normalizeMobile } = require('../helpers/mobile');
 const { isPlatformStaff } = require('../helpers/roles');
 const { AppError } = require('../helpers/AppError');
 const shopService = require('../services/shop');
+const favoriteService = require('../services/favorite');
 
 const {
   PRICE_VISIBILITIES,
@@ -13,7 +14,7 @@ const {
   validateHolidays,
 } = require('../helpers/schedule');
 
-const view = (s, owner) => ({
+const view = (s, owner, isFavorite) => ({
   id: s._id,
   name: s.name,
   slug: s.slug,
@@ -28,6 +29,7 @@ const view = (s, owner) => ({
   ratingCount: s.ratingCount ?? 0,
   isActive: s.isActive,
   ...(owner !== undefined && { owner }),
+  ...(isFavorite !== undefined && { isFavorite }),
 });
 
 exports.list = async (req, res) => {
@@ -35,15 +37,42 @@ exports.list = async (req, res) => {
   const limit = v.integer(req.query.limit, { fallback: 20, max: 100 });
   const province = typeof req.query.province === 'string' ? req.query.province : undefined;
   const city = typeof req.query.city === 'string' ? req.query.city : undefined;
+  const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+  const serviceId = req.query.serviceId ? v.objectId(req.query.serviceId, 'serviceId') : undefined;
+  const sort = req.query.sort ? v.oneOf(req.query.sort, 'sort', ['newest', 'rating', 'name']) : 'newest';
+
+  let minRating;
+  if (req.query.minRating !== undefined && req.query.minRating !== '') {
+    const parsed = Number(req.query.minRating);
+    if (Number.isNaN(parsed) || parsed < 0 || parsed > 5) {
+      throw AppError.validation('minRating باید عددی بین ۰ تا ۵ باشد');
+    }
+    minRating = parsed;
+  }
+
   const staff = Boolean(req.auth && isPlatformStaff(req.auth.roles));
   const includeInactive = staff && req.query.includeInactive === 'true';
 
-  const result = await shopService.list({ province, city, includeInactive, page, limit });
+  const result = await shopService.list({
+    province,
+    city,
+    search,
+    serviceId,
+    minRating,
+    sort,
+    includeInactive,
+    page,
+    limit,
+  });
+
+  const favIds = req.auth ? await favoriteService.getFavoriteShopIds(req.auth.userId) : null;
   res.json({
     total: result.total,
     page: result.page,
     limit: result.limit,
-    items: result.items.map(({ shop, owner }) => view(shop, staff ? owner : undefined)),
+    items: result.items.map(({ shop, owner }) =>
+      view(shop, staff ? owner : undefined, favIds ? favIds.has(String(shop._id)) : undefined),
+    ),
   });
 };
 
@@ -52,7 +81,10 @@ exports.get = async (req, res) => {
   const staff = Boolean(req.auth && isPlatformStaff(req.auth.roles));
   if (!shop.isActive && !staff) throw AppError.notFound('آرایشگاه یافت نشد');
   const [{ owner }] = await shopService.attachOwners([shop]);
-  res.json({ shop: view(shop, staff ? owner : undefined) });
+  const favIds = req.auth ? await favoriteService.getFavoriteShopIds(req.auth.userId) : null;
+  res.json({
+    shop: view(shop, staff ? owner : undefined, favIds ? favIds.has(String(shop._id)) : undefined),
+  });
 };
 
 exports.create = async (req, res) => {

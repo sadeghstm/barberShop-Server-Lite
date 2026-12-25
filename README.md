@@ -1,8 +1,11 @@
-# سرور نسخه ساده — سامانه نوبت‌دهی آرایشگاه
+# سرور — سامانه نوبت‌دهی آرایشگاه (`barbershop-server-lite`)
 
-Node.js + Express 5 + MongoDB (mongoose) + Redis (فقط برای کد تایید و نشست ورود).
+API کامل نوبت‌دهی آرایشگاه بر پایه Node.js (`>=20.12`)، Express 5، MongoDB (Mongoose) و Redis (`ioredis`) همراه با صف زنده، کیف پول، گزارش‌های مالی، اعلان‌ها، امتیاز و نظرات، مرخصی آرایشگر، علاقه‌مندی‌ها و لاگ ممیزی append-only.
+
+> برای مستند کامل معماری، مدل‌های داده، ماشین حالت نوبت، کلیدهای Redis، متغیرهای محیطی، کدهای خطا و تمام اندپوینت‌ها به فایل [`SYSTEM_ARCHITECTURE.md`](./SYSTEM_ARCHITECTURE.md) مراجعه کنید.
 
 ## اجرا
+
 ```bash
 cp .env.example .env
 npm install
@@ -10,34 +13,26 @@ npm run create-superadmin -- 09121234567
 npm run seed-services
 npm run dev
 ```
-سرور روی `http://localhost:3000` بالا می‌آید. در حالت development کد تایید همیشه `12345` است و پیامکی ارسال نمی‌شود.
+
+سرور روی `http://localhost:3000` بالا می‌آید. در حالت `development` (وقتی `SMS_ENABLED=false` است) کد تایید پیش‌فرض `12345` است و پیامکی ارسال نمی‌شود.
 
 ## تست
+
 ```bash
-npm test
-npm test unit
-npm test component
+npm test            # تمام تست‌های unit و component
+npm test unit       # فقط تست‌های واحد (73 تست)
+npm test component  # فقط تست‌های کامپوننت (87 تست)
 ```
 
-## مسیرها
-| مسیر | دسترسی |
-|---|---|
-| `POST /api/auth/send-otp` | عمومی |
-| `POST /api/auth/verify` | عمومی |
-| `POST /api/auth/logout`، `GET /api/auth/me` | واردشده |
-| `PATCH /api/users/me` | واردشده |
-| `GET /api/users`، `GET /api/users/:id`، `DELETE /api/users/:id` | ادمین |
-| `GET /api/shops`، `GET /api/shops/:shopId` | عمومی |
-| `POST /api/shops`، `DELETE /api/shops/:shopId` | ادمین |
-| `PATCH /api/shops/:shopId` | مالک آن آرایشگاه / ادمین |
-| `GET /api/shops/:shopId/barbers` | عمومی |
-| `POST`، `PATCH`، `DELETE /api/shops/:shopId/barbers[/:barberId]` | مالک / ادمین |
-| `GET /api/services` | عمومی |
-| `POST`، `PATCH`، `DELETE /api/services[/:id]` | ادمین |
-| `GET /api/shops/:shopId/barbers/:barberId/services` | عمومی |
-| `PUT`، `DELETE /api/shops/:shopId/barbers/:barberId/services/:serviceId` | مالک / ادمین |
-| `POST /api/appointments`، `GET /api/appointments` | واردشده |
-| `GET /api/appointments/:id`، `PATCH /api/appointments/:id/cancel` | صاحب نوبت / کارکنان آرایشگاه / ادمین |
-| `GET /api/shops/:shopId/appointments?date=YYYY-MM-DD` | آرایشگر یا مالک آن آرایشگاه / ادمین |
-| `PATCH /api/shops/:shopId/appointments/:id/status` | آرایشگر یا مالک آن آرایشگاه / ادمین |
-| `GET /health`، `GET /health/ready` | عمومی |
+## خلاصه ماژول‌های API
+
+- **سلامت و مکان‌ها**: `/health`، `/health/ready`، `/api/locations/states`، `/api/locations/cities`
+- **احراز هویت و کاربران**: `/api/auth/*`، `/api/users/*` (شامل تغییر نقش فعال و تعدیل کیف پول)
+- **آرایشگاه‌ها و جستجو**: `/api/shops` (جستجو، فیلتر شهر/استان/خدمت/حداقل امتیاز و مرتب‌سازی)، ساعات کاری، تعطیلات، `priceVisibility`
+- **آرایشگران، خدمات و مرخصی‌ها**: `/api/shops/:shopId/barbers/*`، `/api/services/*`، `/slots`، `/queue-status`، `/leaves`
+- **نوبت‌ها و صف زنده**: `/api/appointments/*` و `/api/shops/:shopId/appointments/*` (نگه‌داشت ۱۰ دقیقه‌ای، پرداخت درگاه/کیف پول، حضور، شروع/اتمام، `noShowHold`، درخواست لغو دوطرفه و لغو اضطراری)
+- **کیف پول**: `/api/wallet/*`
+- **اعلان‌ها**: `/api/notifications/*`
+- **نظرات و امتیازها**: `/api/shops/:shopId/reviews`، `/api/appointments/:id/review`، `/api/reviews/:id`
+- **علاقه‌مندی‌ها**: `/api/favorites/*`
+- **گزارش‌ها و ممیزی**: `/api/shops/:shopId/reports/summary`، `/api/admin/overview`، `/api/shops/:shopId/audit-logs`، `/api/audit-logs`

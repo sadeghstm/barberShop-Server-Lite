@@ -11,4 +11,6 @@ module.exports = {
   WalletTransaction: require('./WalletTransaction'),
   Notification: require('./Notification'),
   Review: require('./Review'),
+  BarberLeave: require('./BarberLeave'),
+  Favorite: require('./Favorite'),
 };

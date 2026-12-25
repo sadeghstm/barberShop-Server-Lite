@@ -2,7 +2,8 @@
 
 const Shop = require('../models/Shop');
 const Barber = require('../models/Barber');
-const { normalizePersian } = require('../helpers/text');
+const BarberService = require('../models/BarberService');
+const { normalizePersian, escapeRegex } = require('../helpers/text');
 const { AppError } = require('../helpers/AppError');
 const v = require('../helpers/validate');
 const userService = require('./user');
@@ -73,7 +74,23 @@ async function create({ name, slug, province = '', city = '', address = '', phon
   }
 }
 
-async function list({ province, city, includeInactive = false, page, limit }) {
+const SHOP_SORTS = Object.freeze({
+  newest: { createdAt: -1 },
+  rating: { ratingAverage: -1, ratingCount: -1 },
+  name: { name: 1 },
+});
+
+async function list({
+  province,
+  city,
+  search,
+  serviceId,
+  minRating,
+  sort = 'newest',
+  includeInactive = false,
+  page = 1,
+  limit = 20,
+}) {
   const filter = {};
   if (!includeInactive) filter.isActive = true;
   const normProvince = normalizePersian(province);
@@ -81,8 +98,29 @@ async function list({ province, city, includeInactive = false, page, limit }) {
   if (normProvince) filter.province = normProvince;
   if (normCity) filter.city = normCity;
 
+  if (search && search.trim()) {
+    const clean = normalizePersian(search.trim());
+    const rx = new RegExp(escapeRegex(clean), 'i');
+    filter.$or = [{ name: rx }, { address: rx }, { slug: rx }];
+  }
+
+  if (minRating !== undefined && minRating !== null && !Number.isNaN(Number(minRating))) {
+    filter.ratingAverage = { $gte: Number(minRating) };
+  }
+
+  if (serviceId) {
+    const offers = await BarberService.find({ serviceId, isActive: true }).select('shopId');
+    const shopIds = [...new Set(offers.map((o) => String(o.shopId?._id ?? o.shopId)).filter(Boolean))];
+    if (shopIds.length === 0) {
+      return { items: [], total: 0, page, limit };
+    }
+    filter._id = { $in: shopIds };
+  }
+
+  const sortSpec = SHOP_SORTS[sort] || SHOP_SORTS.newest;
+
   const [items, total] = await Promise.all([
-    Shop.find(filter).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit),
+    Shop.find(filter).sort(sortSpec).skip((page - 1) * limit).limit(limit),
     Shop.countDocuments(filter),
   ]);
   const withOwners = await attachOwners(items);

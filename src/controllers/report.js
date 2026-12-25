@@ -19,3 +19,12 @@ exports.shopSummary = async (req, res) => {
 
   res.json(summary);
 };
+
+exports.adminOverview = async (req, res) => {
+  const date = typeof req.query.date === 'string' ? req.query.date : undefined;
+  const from = typeof req.query.from === 'string' ? req.query.from : undefined;
+  const to = typeof req.query.to === 'string' ? req.query.to : undefined;
+
+  const overview = await reportService.getPlatformOverview({ date, from, to });
+  res.json(overview);
+};
