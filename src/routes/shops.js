@@ -36,7 +36,7 @@ router.patch('/:shopId/barbers/:barberId/activate', ownerOrAdmin, barberControll
 router.delete('/:shopId/barbers/:barberId', ownerOrAdmin, barberController.remove);
 
 router.get('/:shopId/barbers/:barberId/services', optionalAuthenticate, barberServiceController.list);
-router.get('/:shopId/barbers/:barberId/slots', appointmentController.availableSlots);
+router.get('/:shopId/barbers/:barberId/slots', optionalAuthenticate, appointmentController.availableSlots);
 router.get('/:shopId/barbers/:barberId/queue-status', appointmentController.queueStatus);
 router.get('/:shopId/barbers/:barberId/leaves', optionalAuthenticate, barberLeaveController.list);
 router.post('/:shopId/barbers/:barberId/leaves', shopStaff, barberLeaveController.create);

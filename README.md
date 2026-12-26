@@ -41,3 +41,5 @@ npm test component  # فقط تست‌های کامپوننت (87 تست)
 ### Deployment safety
 
 MongoDB and Redis must be reachable at production startup; in-memory fallback is development-only. OTP, gateway payment and wallet top-up intentionally remain simulated until real providers are integrated. Do not expose this simulation to untrusted users or real funds. OTP consumption remains atomic.
+
+Wallet balance and ledger updates use a MongoDB transaction when connected to a replica set or mongos. Standalone MongoDB retains the existing non-transactional development behavior. Payment/cancellation state and wallet balance are not yet a single cross-document transaction.

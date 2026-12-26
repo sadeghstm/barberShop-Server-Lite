@@ -167,7 +167,7 @@ async function getAvailableSlots({ shopId, barberId, serviceId, date, excludeApp
       date,
       durationMinutes: offer.durationMinutes,
       isClosed: true,
-      closedReason: fullDayLeave.reason ? `آرایشگر در این تاریخ مرخصی است (${fullDayLeave.reason})` : 'آرایشگر در این تاریخ مرخصی است',
+      closedReason: 'آرایشگر در این تاریخ مرخصی است',
       slots: [],
     };
   }
@@ -190,9 +190,7 @@ async function create({ customerId, barberId, serviceId, start, now = new Date()
   const leaves = await barberLeaveService.listForBarberOnDate(barberId, dayKey);
   const clashLeave = findOverlappingLeave({ leaves, start, end });
   if (clashLeave) {
-    const msg = clashLeave.reason
-      ? `آرایشگر در این زمان مرخصی است (${clashLeave.reason})`
-      : 'آرایشگر در این بازه زمانی مرخصی است';
+    const msg = 'آرایشگر در این بازه زمانی مرخصی است';
     const err = AppError.validation(msg, [{ field: 'start', code: 'BARBER_ON_LEAVE', message: msg }]);
     err.reasonCode = 'BARBER_ON_LEAVE';
     throw err;
@@ -277,8 +275,7 @@ async function pay(appointment, { outcome = 'success', method = PAYMENT_METHOD.G
 
   const nowDate = new Date(now);
   if (appointment.heldUntil && new Date(appointment.heldUntil).getTime() <= nowDate.getTime()) {
-    appointment.status = APPOINTMENT_STATUS.EXPIRED;
-    await appointment.save?.();
+    await releaseHold(appointment, { now: nowDate });
     throw AppError.conflict('مهلت ۱۰ دقیقه‌ای پرداخت این نوبت به پایان رسیده است', undefined, 'HOLD_EXPIRED');
   }
 
@@ -448,7 +445,8 @@ async function createWalkIn({ shopId, barberId, serviceId, customerName, custome
     customerId = user._id;
   }
 
-  return lockService.withLock(lockKey, async () => {
+  const withCustomer = (fn) => customerId ? lockService.withLock(`lock:customer:${customerId}`, fn) : fn();
+  return withCustomer(() => lockService.withLock(lockKey, async () => {
     // Walk-in always appends to the end of this barber's queue for the day
     const activeToday = await Appointment.find({
       barberId,
@@ -473,6 +471,21 @@ async function createWalkIn({ shopId, barberId, serviceId, customerName, custome
 
     const start = latestEnd && latestEnd.getTime() > baseStart.getTime() ? latestEnd : baseStart;
     const end = new Date(start.getTime() + offer.durationMinutes * MINUTE);
+    if (dayKeyOfTehran(start) !== targetDay) {
+      throw AppError.validation('ظرفیت صف این روز تکمیل شده است');
+    }
+    const leaves = await barberLeaveService.listForBarberOnDate(barberId, targetDay);
+    if (findOverlappingLeave({ leaves, start, end })) {
+      const err = AppError.validation('آرایشگر در این بازه زمانی مرخصی است');
+      err.reasonCode = 'BARBER_ON_LEAVE';
+      throw err;
+    }
+    if (customerId) {
+      const customerClash = await Appointment.exists({
+        customerId, start: { $lt: end }, end: { $gt: start }, ...activeOverlapFilter(nowDate),
+      });
+      if (customerClash) throw AppError.conflict('مشتری در همین بازه زمانی نوبت فعال دیگری دارد', undefined, 'CUSTOMER_OVERLAP');
+    }
 
     const created = await Appointment.create({
       shopId: barber.shopId,
@@ -496,7 +509,7 @@ async function createWalkIn({ shopId, barberId, serviceId, customerName, custome
 
     await visitService.recalculateBarberDay(barberId, targetDay, { now: nowDate, shop });
     return created;
-  });
+  }));
 }
 
 async function reschedule(appointment, { start, serviceId, byCustomer, now = new Date() }) {
@@ -547,9 +560,7 @@ async function reschedule(appointment, { start, serviceId, byCustomer, now = new
   const leaves = await barberLeaveService.listForBarberOnDate(appointment.barberId, nextDayKey);
   const clashLeave = findOverlappingLeave({ leaves, start: nextStart, end: nextEnd });
   if (clashLeave) {
-    const msg = clashLeave.reason
-      ? `آرایشگر در این زمان مرخصی است (${clashLeave.reason})`
-      : 'آرایشگر در این بازه زمانی مرخصی است';
+    const msg = 'آرایشگر در این بازه زمانی مرخصی است';
     const err = AppError.validation(msg, [{ field: 'start', code: 'BARBER_ON_LEAVE', message: msg }]);
     err.reasonCode = 'BARBER_ON_LEAVE';
     throw err;

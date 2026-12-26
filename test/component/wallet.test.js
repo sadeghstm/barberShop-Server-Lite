@@ -83,6 +83,7 @@ describe('کیف پول مشتری، پرداخت بیعانه از کیف پو�
     };
 
     const fakeTxModel = {
+      findOne: async (filter) => transactions.find((tx) => matchesFilter(tx, filter)) ?? null,
       create: async (doc) => {
         const row = {
           _id: `tx_${transactions.length + 1}`,
@@ -197,6 +198,15 @@ describe('کیف پول مشتری، پرداخت بیعانه از کیف پو�
       walletBalance: 0,
       isActive: true,
     });
+  });
+
+  it('a repeated cancellation refund reference credits the wallet only once', async () => {
+    const userId = '507f1f77bcf86cd799439003';
+    const entry = { amount: 15000, type: 'depositRefund', ref: 'REFUND-test' };
+    await walletService.credit(userId, entry);
+    await walletService.credit(userId, entry);
+    assert.equal((await walletService.getBalance(userId)).balance, 15000);
+    assert.equal(transactions.length, 1);
   });
 
   it('شارژ کیف پول، پرداخت بیعانه با کیف پول، و خطای ۴۰۹ INSUFFICIENT_WALLET_BALANCE هنگام کمبود موجودی', async () => {

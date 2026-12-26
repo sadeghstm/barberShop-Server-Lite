@@ -528,6 +528,14 @@ exports.availableSlots = async (req, res) => {
       ? v.objectId(req.query.excludeAppointmentId, 'excludeAppointmentId')
       : undefined;
 
+  if (excludeAppointmentId) {
+    if (!req.auth) throw AppError.unauthorized();
+    const excluded = await appointmentService.getOrThrow(excludeAppointmentId);
+    if (String(excluded.shopId) !== shopId || String(excluded.barberId) !== barberId || !canAccess(req.auth, excluded)) {
+      throw AppError.forbidden();
+    }
+  }
+
   const result = await appointmentService.getAvailableSlots({
     shopId,
     barberId,
