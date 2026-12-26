@@ -23,8 +23,24 @@ function makeRef(prefix) {
   return `${prefix}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
 }
 
-async function getBalance(userId) {
-  const user = await User.findById(userId);
+// MongoDB transactions require a replica set or mongos. Keep the existing standalone
+// and in-memory development paths compatible, without claiming their writes are atomic.
+async function withWalletTransaction(fn) {
+  const connection = User.db;
+  if (connection?.readyState !== 1 || WalletTransaction.db !== connection) return fn(null);
+  const hello = await connection.db.admin().command({ hello: 1 });
+  if (!hello.setName && hello.msg !== 'isdbgrid') return fn(null);
+  return connection.transaction((session) => fn(session));
+}
+
+async function createLedger(entry, session) {
+  if (!session) return WalletTransaction.create(entry);
+  const [transaction] = await WalletTransaction.create([entry], { session });
+  return transaction;
+}
+
+async function getBalance(userId, { session } = {}) {
+  const user = await User.findById(userId, null, session ? { session } : undefined);
   if (!user) throw AppError.notFound('کاربر یافت نشد');
   return {
     balance: user.walletBalance ?? 0,
@@ -61,16 +77,24 @@ async function credit(
   const positiveAmount = v.int(amount, 'amount', { min: 1 });
   const lockKey = `lock:wallet:${userId}`;
 
-  return lockService.withLock(lockKey, async () => {
+  return lockService.withLock(lockKey, () => withWalletTransaction(async (session) => {
+    // A cancellation retry after a persisted refund must not credit the wallet twice.
+    if (type === WALLET_TX_TYPE.DEPOSIT_REFUND && ref && typeof WalletTransaction.findOne === 'function') {
+      const existing = await WalletTransaction.findOne({ userId, type, ref }, null, session ? { session } : undefined);
+      if (existing) {
+        const { balance, user } = await getBalance(userId, { session });
+        return { balance, transaction: existing, user };
+      }
+    }
     const updatedUser = await User.findOneAndUpdate(
       { _id: userId },
       { $inc: { walletBalance: positiveAmount } },
-      { new: true },
+      { new: true, ...(session && { session }) },
     );
     if (!updatedUser) throw AppError.notFound('کاربر یافت نشد');
 
     const balanceAfter = updatedUser.walletBalance ?? positiveAmount;
-    const tx = await WalletTransaction.create({
+    const tx = await createLedger({
       userId,
       type,
       amount: positiveAmount,
@@ -80,10 +104,10 @@ async function credit(
       description,
       ref: ref || makeRef('WLT'),
       createdBy: createdBy ?? null,
-    });
+    }, session);
 
     return { balance: balanceAfter, transaction: tx, user: updatedUser };
-  });
+  }));
 }
 
 async function debit(
@@ -100,15 +124,15 @@ async function debit(
   const positiveAmount = v.int(amount, 'amount', { min: 1 });
   const lockKey = `lock:wallet:${userId}`;
 
-  return lockService.withLock(lockKey, async () => {
+  return lockService.withLock(lockKey, () => withWalletTransaction(async (session) => {
     const updatedUser = await User.findOneAndUpdate(
       { _id: userId, walletBalance: { $gte: positiveAmount } },
       { $inc: { walletBalance: -positiveAmount } },
-      { new: true },
+      { new: true, ...(session && { session }) },
     );
 
     if (!updatedUser) {
-      const existing = await User.findById(userId);
+      const existing = await User.findById(userId, null, session ? { session } : undefined);
       if (!existing) throw AppError.notFound('کاربر یافت نشد');
       throw AppError.conflict(
         'موجودی کیف پول کافی نیست',
@@ -118,7 +142,7 @@ async function debit(
     }
 
     const balanceAfter = updatedUser.walletBalance ?? 0;
-    const tx = await WalletTransaction.create({
+    const tx = await createLedger({
       userId,
       type,
       amount: positiveAmount,
@@ -128,10 +152,10 @@ async function debit(
       description,
       ref: ref || makeRef('WLP'),
       createdBy: createdBy ?? null,
-    });
+    }, session);
 
     return { balance: balanceAfter, transaction: tx, user: updatedUser };
-  });
+  }));
 }
 
 async function topUp(userId, { amount, actorUserId }) {

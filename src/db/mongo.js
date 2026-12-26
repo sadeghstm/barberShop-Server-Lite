@@ -390,7 +390,8 @@ async function connectMongo() {
     await mongoose.connect(config.mongoUri, { serverSelectionTimeoutMS: 1500 });
     logger.info('mongo connected');
     await cleanupStaleIndexes();
-  } catch {
+  } catch (err) {
+    if (config.isProd) throw err;
     console.warn('MongoDB not connected — some features may not work (using in-memory mock)');
     isMockActive = true;
     setupInMemoryModels();

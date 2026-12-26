@@ -505,6 +505,12 @@ exports.changeStatus = async (req, res) => {
   } else if (status === APPOINTMENT_STATUS.NO_SHOW) {
     await visitService.markNoShow(appointment);
   } else {
+    if (appointment.source !== APPOINTMENT_SOURCE.WALK_IN && appointment.customerId) {
+      throw AppError.conflict(
+        'آرایشگاه برای لغو عادی باید درخواست لغو بفرستد یا از لغو اضطراری استفاده کند',
+        undefined, 'USE_CANCEL_REQUEST',
+      );
+    }
     await appointmentService.changeStatus(appointment, status);
   }
 
@@ -521,6 +527,14 @@ exports.availableSlots = async (req, res) => {
     req.query.excludeAppointmentId !== undefined && req.query.excludeAppointmentId !== ''
       ? v.objectId(req.query.excludeAppointmentId, 'excludeAppointmentId')
       : undefined;
+
+  if (excludeAppointmentId) {
+    if (!req.auth) throw AppError.unauthorized();
+    const excluded = await appointmentService.getOrThrow(excludeAppointmentId);
+    if (String(excluded.shopId) !== shopId || String(excluded.barberId) !== barberId || !canAccess(req.auth, excluded)) {
+      throw AppError.forbidden();
+    }
+  }
 
   const result = await appointmentService.getAvailableSlots({
     shopId,

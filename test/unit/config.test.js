@@ -30,6 +30,7 @@ describe('config', () => {
     assert.equal(c.isProd, true);
     assert.equal(c.smsEnabled, false);
     assert.equal(c.devOtpCode, '12345');
+    assert.equal(loadConfig({ ...PROD, DEV_OTP_CODE: '54321' }).devOtpCode, '54321');
     assert.equal(c.logLevel, 'info');
   });
 

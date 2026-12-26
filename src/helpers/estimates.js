@@ -41,7 +41,12 @@ function recalculateDayEstimates({
   const closeEndMs = shopCloseEnd ? new Date(shopCloseEnd).getTime() : null;
   const thresholdMs = notifyThresholdMinutes * MINUTE_MS;
 
-  const sorted = [...appointments].sort((a, b) => {
+  // Actual completed/running services determine availability even if started out of booking order.
+  const priority = (a) => a.status === APPOINTMENT_STATUS.COMPLETED ? 0
+    : a.status === APPOINTMENT_STATUS.IN_PROGRESS ? 1 : 2;
+  const sorted = appointments.filter(Boolean).sort((a, b) => {
+    const order = priority(a) - priority(b);
+    if (order) return order;
     const diff = new Date(a.start).getTime() - new Date(b.start).getTime();
     if (diff !== 0) return diff;
     const ca = a.createdAt ? new Date(a.createdAt).getTime() : 0;

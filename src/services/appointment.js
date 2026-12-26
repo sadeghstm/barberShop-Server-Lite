@@ -30,6 +30,7 @@ const {
 const { recalculateDayEstimates } = require('../helpers/estimates');
 const { AppError } = require('../helpers/AppError');
 const lockService = require('./lock');
+const { serializeAppointment, withBarberSchedule } = require('./appointmentMutation');
 const userService = require('./user');
 const visitService = require('./visit');
 const walletService = require('./wallet');
@@ -166,7 +167,7 @@ async function getAvailableSlots({ shopId, barberId, serviceId, date, excludeApp
       date,
       durationMinutes: offer.durationMinutes,
       isClosed: true,
-      closedReason: fullDayLeave.reason ? `آرایشگر در این تاریخ مرخصی است (${fullDayLeave.reason})` : 'آرایشگر در این تاریخ مرخصی است',
+      closedReason: 'آرایشگر در این تاریخ مرخصی است',
       slots: [],
     };
   }
@@ -189,30 +190,28 @@ async function create({ customerId, barberId, serviceId, start, now = new Date()
   const leaves = await barberLeaveService.listForBarberOnDate(barberId, dayKey);
   const clashLeave = findOverlappingLeave({ leaves, start, end });
   if (clashLeave) {
-    const msg = clashLeave.reason
-      ? `آرایشگر در این زمان مرخصی است (${clashLeave.reason})`
-      : 'آرایشگر در این بازه زمانی مرخصی است';
+    const msg = 'آرایشگر در این بازه زمانی مرخصی است';
     const err = AppError.validation(msg, [{ field: 'start', code: 'BARBER_ON_LEAVE', message: msg }]);
     err.reasonCode = 'BARBER_ON_LEAVE';
     throw err;
   }
 
-  const activeHold = await Appointment.exists({
-    customerId,
-    status: { $in: HOLD_STATUSES },
-    heldUntil: { $gt: nowDate },
-  });
-  if (activeHold) {
-    throw AppError.conflict(
-      'شما یک نوبت در انتظار پرداخت دارید؛ ابتدا آن را تکمیل یا لغو کنید',
-      undefined,
-      'ACTIVE_HOLD_EXISTS',
-    );
-  }
-
   const lockKey = `lock:barber:${barberId}:${dayKey}`;
 
-  return lockService.withLock(lockKey, async () => {
+  return lockService.withLock(`lock:customer:${customerId}`, () => lockService.withLock(lockKey, async () => {
+    const activeHold = await Appointment.exists({
+      customerId,
+      status: { $in: HOLD_STATUSES },
+      heldUntil: { $gt: nowDate },
+    });
+    if (activeHold) {
+      throw AppError.conflict(
+        'شما یک نوبت در انتظار پرداخت دارید؛ ابتدا آن را تکمیل یا لغو کنید',
+        undefined,
+        'ACTIVE_HOLD_EXISTS',
+      );
+    }
+
     const clash = await Appointment.exists({
       barberId,
       status: { $in: ACTIVE_APPOINTMENT_STATUSES },
@@ -266,7 +265,7 @@ async function create({ customerId, barberId, serviceId, start, now = new Date()
     }
 
     return created;
-  });
+  }));
 }
 
 async function pay(appointment, { outcome = 'success', method = PAYMENT_METHOD.GATEWAY, now = new Date() } = {}) {
@@ -276,8 +275,7 @@ async function pay(appointment, { outcome = 'success', method = PAYMENT_METHOD.G
 
   const nowDate = new Date(now);
   if (appointment.heldUntil && new Date(appointment.heldUntil).getTime() <= nowDate.getTime()) {
-    appointment.status = APPOINTMENT_STATUS.EXPIRED;
-    await appointment.save?.();
+    await releaseHold(appointment, { now: nowDate });
     throw AppError.conflict('مهلت ۱۰ دقیقه‌ای پرداخت این نوبت به پایان رسیده است', undefined, 'HOLD_EXPIRED');
   }
 
@@ -447,7 +445,8 @@ async function createWalkIn({ shopId, barberId, serviceId, customerName, custome
     customerId = user._id;
   }
 
-  return lockService.withLock(lockKey, async () => {
+  const withCustomer = (fn) => customerId ? lockService.withLock(`lock:customer:${customerId}`, fn) : fn();
+  return withCustomer(() => lockService.withLock(lockKey, async () => {
     // Walk-in always appends to the end of this barber's queue for the day
     const activeToday = await Appointment.find({
       barberId,
@@ -472,6 +471,21 @@ async function createWalkIn({ shopId, barberId, serviceId, customerName, custome
 
     const start = latestEnd && latestEnd.getTime() > baseStart.getTime() ? latestEnd : baseStart;
     const end = new Date(start.getTime() + offer.durationMinutes * MINUTE);
+    if (dayKeyOfTehran(start) !== targetDay) {
+      throw AppError.validation('ظرفیت صف این روز تکمیل شده است');
+    }
+    const leaves = await barberLeaveService.listForBarberOnDate(barberId, targetDay);
+    if (findOverlappingLeave({ leaves, start, end })) {
+      const err = AppError.validation('آرایشگر در این بازه زمانی مرخصی است');
+      err.reasonCode = 'BARBER_ON_LEAVE';
+      throw err;
+    }
+    if (customerId) {
+      const customerClash = await Appointment.exists({
+        customerId, start: { $lt: end }, end: { $gt: start }, ...activeOverlapFilter(nowDate),
+      });
+      if (customerClash) throw AppError.conflict('مشتری در همین بازه زمانی نوبت فعال دیگری دارد', undefined, 'CUSTOMER_OVERLAP');
+    }
 
     const created = await Appointment.create({
       shopId: barber.shopId,
@@ -495,7 +509,7 @@ async function createWalkIn({ shopId, barberId, serviceId, customerName, custome
 
     await visitService.recalculateBarberDay(barberId, targetDay, { now: nowDate, shop });
     return created;
-  });
+  }));
 }
 
 async function reschedule(appointment, { start, serviceId, byCustomer, now = new Date() }) {
@@ -509,6 +523,9 @@ async function reschedule(appointment, { start, serviceId, byCustomer, now = new
     throw AppError.conflict('فقط نوبت‌های رزروشده یا در انتظار پرداخت قابل ویرایش هستند');
   }
   const nowDate = new Date(now);
+  if (HOLD_STATUSES.includes(appointment.status) && appointment.heldUntil && new Date(appointment.heldUntil) <= nowDate) {
+    throw AppError.conflict('مهلت پرداخت نوبت به پایان رسیده است', undefined, 'HOLD_EXPIRED');
+  }
   if (byCustomer && appointment.start.getTime() <= nowDate.getTime()) {
     throw AppError.conflict('زمان این نوبت گذشته است و قابل جابه‌جایی نیست');
   }
@@ -543,17 +560,19 @@ async function reschedule(appointment, { start, serviceId, byCustomer, now = new
   const leaves = await barberLeaveService.listForBarberOnDate(appointment.barberId, nextDayKey);
   const clashLeave = findOverlappingLeave({ leaves, start: nextStart, end: nextEnd });
   if (clashLeave) {
-    const msg = clashLeave.reason
-      ? `آرایشگر در این زمان مرخصی است (${clashLeave.reason})`
-      : 'آرایشگر در این بازه زمانی مرخصی است';
+    const msg = 'آرایشگر در این بازه زمانی مرخصی است';
     const err = AppError.validation(msg, [{ field: 'start', code: 'BARBER_ON_LEAVE', message: msg }]);
     err.reasonCode = 'BARBER_ON_LEAVE';
     throw err;
   }
 
-  const lockKey = `lock:barber:${appointment.barberId}:${nextDayKey}`;
-
-  return lockService.withLock(lockKey, async () => {
+  const days = [...new Set([prevDayKey, nextDayKey])].sort();
+  const withDays = (index, fn) => index === days.length ? fn() : lockService.withLock(
+    `lock:barber:${appointment.barberId}:${days[index]}`, () => withDays(index + 1, fn),
+  );
+  const withCustomer = (fn) => appointment.customerId
+    ? lockService.withLock(`lock:customer:${appointment.customerId}`, fn) : fn();
+  return withCustomer(() => withDays(0, async () => {
     const clash = await Appointment.exists({
       _id: { $ne: appointment._id },
       barberId: appointment.barberId,
@@ -597,7 +616,7 @@ async function reschedule(appointment, { start, serviceId, byCustomer, now = new
     }
 
     return saved;
-  });
+  }));
 }
 
 function assignQueueNumbers(appointments) {
@@ -742,13 +761,13 @@ module.exports = {
   isBlockingAppointment,
   getOrThrow,
   getAvailableSlots,
-  create,
-  pay,
-  releaseHold,
-  createWalkIn,
-  reschedule,
+  create: (input) => withBarberSchedule(input.barberId, () => create(input)),
+  pay: serializeAppointment(pay, { dayLock: true }),
+  releaseHold: serializeAppointment(releaseHold, { dayLock: true }),
+  createWalkIn: (input) => withBarberSchedule(input.barberId, () => createWalkIn(input)),
+  reschedule: (appointment, options) => withBarberSchedule(appointment.barberId, () => serializeAppointment(reschedule)(appointment, options)),
   listForCustomer,
   listForShop,
-  changeStatus,
-  cancel,
+  changeStatus: serializeAppointment(changeStatus, { dayLock: true }),
+  cancel: serializeAppointment(cancel, { dayLock: true }),
 };

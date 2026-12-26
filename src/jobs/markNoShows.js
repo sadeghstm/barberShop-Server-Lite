@@ -3,12 +3,13 @@
 const Appointment = require('../models/Appointment');
 const { config } = require('../config');
 const { APPOINTMENT_STATUS, CANCEL_REQUEST_STATUS, NOTIFICATION_TYPE } = require('../constants/enums');
-const { dayKeyOfTehran } = require('../helpers/dayRange');
-const { noShowDeadline } = require('../helpers/estimates');
+const { dayKeyOfTehran, dayRange } = require('../helpers/dayRange');
+const { noShowDeadline, recalculateDayEstimates } = require('../helpers/estimates');
 const auditService = require('../services/audit');
 const visitService = require('../services/visit');
 const notificationService = require('../services/notification');
 const { createPeriodicJob } = require('./every');
+const { withCurrentJobAppointment } = require('../services/appointmentMutation');
 
 async function markNoShowsOnce({ now = new Date(), graceMinutes = config.noShowGraceMinutes } = {}) {
   const candidates = await Appointment.find({
@@ -18,67 +19,70 @@ async function markNoShowsOnce({ now = new Date(), graceMinutes = config.noShowG
     start: { $lte: now },
   });
 
-  const impacted = new Map();
   let markedCount = 0;
 
-  for (const appt of candidates) {
-    if (appt.noShowHold) continue;
-    if (appt.cancelRequest?.status === CANCEL_REQUEST_STATUS.PENDING) continue;
-    const deadline = noShowDeadline(appt, graceMinutes);
-    if (!deadline || deadline.getTime() > now.getTime()) continue;
+  for (const candidate of candidates) {
+    await withCurrentJobAppointment(candidate, async (appt) => {
+      if (![APPOINTMENT_STATUS.CONFIRMED, APPOINTMENT_STATUS.BOOKED].includes(appt.status)) return;
+      if (appt.noShowHold || appt.cancelRequest?.status === CANCEL_REQUEST_STATUS.PENDING) return;
+      const deadline = noShowDeadline(appt, graceMinutes);
+      if (!deadline || deadline.getTime() > now.getTime()) return;
 
-    const before = { status: appt.status };
-    appt.status = APPOINTMENT_STATUS.NO_SHOW;
-    if (typeof appt.save === 'function') {
-      await appt.save();
-    } else if (typeof Appointment.findOneAndUpdate === 'function') {
-      await Appointment.findOneAndUpdate(
-        { _id: appt._id },
-        { $set: { status: APPOINTMENT_STATUS.NO_SHOW } },
-        { new: true },
-      );
-    }
+      // The overrun job may not have run yet. Recheck the live queue before declaring absence.
+      if (appt.barberId && appt.start) {
+        const { from, to } = dayRange(dayKeyOfTehran(new Date(appt.start)));
+        const day = await Appointment.find({ barberId: appt.barberId, start: { $gte: from, $lt: to } });
+        if (day.some((item) => item.status === APPOINTMENT_STATUS.IN_PROGRESS)) {
+          const estimate = recalculateDayEstimates({ appointments: day, now }).updates
+            .find((item) => String(item.appointmentId) === String(appt._id));
+          if (estimate && noShowDeadline({ start: appt.start, estimatedStart: estimate.estimatedStart,
+            notifiedStart: appt.notifiedStart }, graceMinutes).getTime() > now.getTime()) return;
+        }
+      }
 
-    markedCount += 1;
+      const before = { status: appt.status };
+      if (typeof Appointment.findOneAndUpdate === 'function') {
+        const updated = await Appointment.findOneAndUpdate(
+          { _id: appt._id, status: { $in: [APPOINTMENT_STATUS.CONFIRMED, APPOINTMENT_STATUS.BOOKED] },
+            noShowHold: { $ne: true }, 'cancelRequest.status': { $ne: CANCEL_REQUEST_STATUS.PENDING } },
+          { $set: { status: APPOINTMENT_STATUS.NO_SHOW } }, { new: true },
+        );
+        if (!updated) return;
+      } else if (typeof appt.save === 'function') {
+        appt.status = APPOINTMENT_STATUS.NO_SHOW;
+        await appt.save();
+      } else return;
 
-    try {
-      await auditService.record({
-        actor: { role: 'system' },
-        action: 'appointment.autoNoShow',
-        entityType: 'appointments',
-        entityId: appt._id,
-        before,
-        after: { status: APPOINTMENT_STATUS.NO_SHOW },
-      });
-    } catch {
-      // Do not fail batch auto-noShow if audit logging fails
-    }
+      markedCount += 1;
 
-    const customerId = appt.customerId?._id ?? appt.customerId;
-    if (customerId) {
-      await notificationService.notifySafe(customerId, {
-        type: NOTIFICATION_TYPE.APPOINTMENT_NO_SHOW,
-        title: 'ثبت خودکار عدم حضور',
-        message: 'به دلیل عدم مراجعه پس از مهلت مجاز، نوبت شما در وضعیت عدم حضور ثبت شد.',
-        appointmentId: appt._id,
-        shopId: appt.shopId?._id ?? appt.shopId ?? null,
-      });
-    }
+      try {
+        await auditService.record({
+          actor: { role: 'system' },
+          action: 'appointment.autoNoShow',
+          entityType: 'appointments',
+          entityId: appt._id,
+          before,
+          after: { status: APPOINTMENT_STATUS.NO_SHOW },
+        });
+      } catch {
+        // Do not fail batch auto-noShow if audit logging fails
+      }
 
-    if (appt.barberId && appt.start) {
-      const dayKey = dayKeyOfTehran(new Date(appt.start));
-      impacted.set(`${appt.barberId}:${dayKey}`, {
-        barberId: appt.barberId,
-        dayKey,
-        shopId: appt.shopId,
-      });
-    }
-  }
+      const customerId = appt.customerId?._id ?? appt.customerId;
+      if (customerId) {
+        await notificationService.notifySafe(customerId, {
+          type: NOTIFICATION_TYPE.APPOINTMENT_NO_SHOW,
+          title: 'ثبت خودکار عدم حضور',
+          message: 'به دلیل عدم مراجعه پس از مهلت مجاز، نوبت شما در وضعیت عدم حضور ثبت شد.',
+          appointmentId: appt._id,
+          shopId: appt.shopId?._id ?? appt.shopId ?? null,
+        });
+      }
 
-  for (const item of impacted.values()) {
-    await visitService.recalculateBarberDay(item.barberId, item.dayKey, {
-      now,
-      shopId: item.shopId,
+      if (appt.barberId && appt.start) {
+        const dayKey = dayKeyOfTehran(new Date(appt.start));
+        await visitService.recalculateBarberDay(appt.barberId, dayKey, { now, shopId: appt.shopId });
+      }
     });
   }
 

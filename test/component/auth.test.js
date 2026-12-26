@@ -102,6 +102,13 @@ describe('احراز هویت (OTP، نشست، نقش‌ها)', () => {
     await assert.rejects(otp.verify(MOBILE, '12345'), (e) => e.code === 'BAD_REQUEST');
   });
 
+  it('verify: concurrent requests can consume an OTP only once', async () => {
+    await otp.send(MOBILE);
+    const results = await Promise.allSettled([otp.verify(MOBILE, '12345'), otp.verify(MOBILE, '12345')]);
+    assert.equal(results.filter((result) => result.status === 'fulfilled').length, 1);
+    assert.equal(results.filter((result) => result.status === 'rejected').length, 1);
+  });
+
   it('verify: کد منقضی‌شده بعد از ۱۲۰ ثانیه رد می‌شود', async () => {
     await otp.send(MOBILE);
     redis.now = 121;

@@ -73,8 +73,12 @@ function createFakeRedis() {
     async del(...keys) {
       return keys.filter((k) => store.delete(k)).length;
     },
-    async eval(script, numKeys, key, token) {
+    async eval(script, numKeys, key, token, ttlMs) {
       if (fake._live(key)?.value !== token) return 0;
+      if (script.includes('pexpire')) {
+        fake._live(key).expiresAt = fake.now + Number(ttlMs) / 1000;
+        return 1;
+      }
       store.delete(key);
       return 1;
     },
