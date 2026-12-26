@@ -5,6 +5,7 @@ const { APPOINTMENT_STATUS } = require('../constants/enums');
 const { dayKeyOfTehran } = require('../helpers/dayRange');
 const visitService = require('../services/visit');
 const { createPeriodicJob } = require('./every');
+const { withLock } = require('../services/lock');
 
 async function recalcOverrunsOnce({ now = new Date() } = {}) {
   const activeInProgress = await Appointment.find({
@@ -27,11 +28,13 @@ async function recalcOverrunsOnce({ now = new Date() } = {}) {
 
   let recalculatedDays = 0;
   for (const item of impacted.values()) {
-    await visitService.recalculateBarberDay(item.barberId, item.dayKey, {
-      now,
-      shopId: item.shopId,
-    });
-    recalculatedDays += 1;
+    try {
+      await withLock(`lock:barber:${item.barberId}:${item.dayKey}`, () =>
+        visitService.recalculateBarberDay(item.barberId, item.dayKey, { now, shopId: item.shopId }));
+      recalculatedDays += 1;
+    } catch (err) {
+      if (err.code !== 'LOCK_BUSY') throw err;
+    }
   }
 
   return { recalculatedDays };

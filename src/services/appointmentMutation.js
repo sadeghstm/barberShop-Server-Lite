@@ -42,4 +42,20 @@ function serializeAppointment(fn, { dayLock = false } = {}) {
   };
 }
 
-module.exports = { serializeAppointment, currentAppointment, withBarberSchedule };
+async function withCurrentJobAppointment(appointment, fn) {
+  try {
+    return await withLock(`lock:appointment:${appointment._id}`, async () => {
+      const current = await currentAppointment(appointment);
+      const run = async () => fn(await currentAppointment(current));
+      if (!current.barberId || !current.start) return run();
+      const dayKey = dayKeyOfTehran(new Date(current.start));
+      return withLock(`lock:barber:${idOf(current.barberId)}:${dayKey}`, run);
+    });
+  } catch (err) {
+    // A competing API request or a removed appointment can be retried on the next job tick.
+    if (err.code === 'LOCK_BUSY' || err.code === 'NOT_FOUND') return undefined;
+    throw err;
+  }
+}
+
+module.exports = { serializeAppointment, currentAppointment, withBarberSchedule, withCurrentJobAppointment };

@@ -3,6 +3,7 @@
 const crypto = require('node:crypto');
 const { redis } = require('../db/redis');
 const { logger } = require('../helpers/logger');
+const { keepLockAlive } = require('../services/lock');
 
 const RELEASE_SCRIPT = 'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end';
 
@@ -16,6 +17,7 @@ function createPeriodicJob(name, fn, { intervalMs = 30_000, lockTtlMs = 25_000 }
     running = true;
     const token = crypto.randomBytes(16).toString('hex');
     let lockAcquired = false;
+    let stopRenewal;
     try {
       try {
         const res = await redis.set(lockKey, token, 'PX', lockTtlMs, 'NX');
@@ -23,6 +25,7 @@ function createPeriodicJob(name, fn, { intervalMs = 30_000, lockTtlMs = 25_000 }
           return { skipped: true, reason: 'redis_lock_busy' };
         }
         lockAcquired = true;
+        stopRenewal = keepLockAlive(lockKey, token, lockTtlMs);
       } catch (err) {
         logger.warn({ err, job: name }, 'job redis lock unavailable, skipping');
         return { skipped: true, reason: 'redis_lock_unavailable' };
@@ -35,6 +38,7 @@ function createPeriodicJob(name, fn, { intervalMs = 30_000, lockTtlMs = 25_000 }
     } finally {
       if (lockAcquired) {
         try {
+          await stopRenewal?.();
           await redis.eval(RELEASE_SCRIPT, 1, lockKey, token);
         } catch {
           // TTL will release lock

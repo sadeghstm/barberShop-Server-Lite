@@ -114,7 +114,7 @@ async function issueDepositRefund(appointment, { refundAmount, refundTo = REFUND
       type: WALLET_TX_TYPE.DEPOSIT_REFUND,
       appointmentId: appointment._id,
       ref: `REFUND-${appointment._id}`,
-      description: reason ? `بازگشت بیعانه: ${reason}` : 'بازگشت بیعانه نوبت لغوشده',
+      description: reason ? `بازگشت بیعانه: ${reason}`.slice(0, 200) : 'بازگشت بیعانه نوبت لغوشده',
     });
     return REFUND_DESTINATION.WALLET;
   }

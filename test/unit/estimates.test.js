@@ -120,6 +120,17 @@ describe('محاسبه‌گر تأخیر، زمان تخمینی و مهلت ع�
     assert.equal(res.overtimeMinutes, 15);
   });
 
+  it('a running service blocks an earlier booked waiting customer', () => {
+    const res = recalculateDayEstimates({
+      now: t('10:10'),
+      appointments: [
+        { _id: 'waiting', status: 'arrived', start: t('09:30'), end: t('10:00'), durationMinutes: 30 },
+        { _id: 'running', status: 'inProgress', start: t('10:00'), end: t('10:30'), startedAt: t('10:00'), durationMinutes: 30 },
+      ],
+    });
+    assert.equal(res.updates.find((item) => item.id === 'waiting').estimatedStart.getTime(), t('10:30').getTime());
+  });
+
   it('noShowDeadline: بر اساس بیشینه‌ی estimatedStart و notifiedStart به‌علاوه‌ی مهلت ارفاق محاسبه می‌شود', () => {
     const appt = {
       start: t('10:00'),

@@ -77,9 +77,13 @@ const memoryRedis = {
     if (existing.expiresAt === null) return -1;
     return Math.max(0, Math.ceil((existing.expiresAt - Date.now()) / 1000));
   },
-  eval: async (_script, _numKeys, key, token) => {
+  eval: async (script, _numKeys, key, token, ttlMs) => {
     const existing = liveEntry(key);
     if (!existing || existing.value !== String(token)) return 0;
+    if (script.includes('pexpire')) {
+      existing.expiresAt = Date.now() + Number(ttlMs);
+      return 1;
+    }
     store.delete(key);
     return 1;
   },

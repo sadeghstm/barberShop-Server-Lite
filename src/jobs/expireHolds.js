@@ -6,6 +6,7 @@ const { dayKeyOfTehran } = require('../helpers/dayRange');
 const auditService = require('../services/audit');
 const visitService = require('../services/visit');
 const { createPeriodicJob } = require('./every');
+const { withCurrentJobAppointment } = require('../services/appointmentMutation');
 
 async function expireHoldsOnce({ now = new Date() } = {}) {
   const expiredHolds = await Appointment.find({
@@ -13,34 +14,28 @@ async function expireHoldsOnce({ now = new Date() } = {}) {
     heldUntil: { $lte: now },
   });
 
-  const impacted = new Map();
   let expiredCount = 0;
 
-  for (const appt of expiredHolds) {
+  for (const candidate of expiredHolds) {
+    await withCurrentJobAppointment(candidate, async (appt) => {
+    if (![APPOINTMENT_STATUS.HELD, APPOINTMENT_STATUS.PENDING_PAYMENT].includes(appt.status)
+      || !appt.heldUntil || new Date(appt.heldUntil) > now) return;
     const before = {
       status: appt.status,
       heldUntil: appt.heldUntil,
     };
 
-    if (typeof appt.save === 'function') {
+    if (typeof Appointment.findOneAndUpdate === 'function') {
+      const updated = await Appointment.findOneAndUpdate(
+        { _id: appt._id, status: { $in: [APPOINTMENT_STATUS.HELD, APPOINTMENT_STATUS.PENDING_PAYMENT] }, heldUntil: { $lte: now } },
+        { $set: { status: APPOINTMENT_STATUS.EXPIRED, heldUntil: null } }, { new: true },
+      );
+      if (!updated) return;
+    } else if (typeof appt.save === 'function') {
       appt.status = APPOINTMENT_STATUS.EXPIRED;
       appt.heldUntil = null;
       await appt.save();
-    } else if (typeof Appointment.findOneAndUpdate === 'function') {
-      await Appointment.findOneAndUpdate(
-        {
-          _id: appt._id,
-          status: { $in: [APPOINTMENT_STATUS.HELD, APPOINTMENT_STATUS.PENDING_PAYMENT] },
-        },
-        {
-          $set: {
-            status: APPOINTMENT_STATUS.EXPIRED,
-            heldUntil: null,
-          },
-        },
-        { new: true },
-      );
-    }
+    } else return;
 
     expiredCount += 1;
 
@@ -59,18 +54,8 @@ async function expireHoldsOnce({ now = new Date() } = {}) {
 
     if (appt.barberId && appt.start) {
       const dayKey = dayKeyOfTehran(new Date(appt.start));
-      impacted.set(`${appt.barberId}:${dayKey}`, {
-        barberId: appt.barberId,
-        dayKey,
-        shopId: appt.shopId,
-      });
+      await visitService.recalculateBarberDay(appt.barberId, dayKey, { now, shopId: appt.shopId });
     }
-  }
-
-  for (const item of impacted.values()) {
-    await visitService.recalculateBarberDay(item.barberId, item.dayKey, {
-      now,
-      shopId: item.shopId,
     });
   }
 

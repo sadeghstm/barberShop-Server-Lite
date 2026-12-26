@@ -114,6 +114,7 @@ describe('سرویس صف زنده، حضور و جاب‌های پس‌زمین
         return p;
       },
       findOne: async (filter = {}) => appointments.find((a) => matchesFilter(a, filter)) ?? null,
+      findById: async (id) => appointments.find((a) => String(a._id) === String(id)) ?? null,
       exists: async (filter = {}) => {
         const found = appointments.find((a) => matchesFilter(a, filter));
         return found ? { _id: found._id } : null;
@@ -234,6 +235,26 @@ describe('سرویس صف زنده، حضور و جاب‌های پس‌زمین
     await visitService.revertNoShow(a1);
     assert.equal(a1.status, 'arrived');
     assert.ok(a1.arrivedAt instanceof Date);
+  });
+
+  it('rejects a stale arrival after the stored appointment was cancelled', async () => {
+    const start = dateTimeFromTehran(openDayKeyAhead(2), 10 * 60);
+    const current = makeAppt({ status: 'confirmed', start });
+    const stale = { ...current };
+    current.status = 'cancelled';
+    await assert.rejects(visitService.markArrived(stale), (err) => err.code === 'APPOINTMENT_CHANGED');
+    assert.equal(current.status, 'cancelled');
+  });
+
+  it('does not auto-mark a waiting customer absent during a service overrun', async () => {
+    const day = openDayKeyAhead(2);
+    const first = dateTimeFromTehran(day, 10 * 60);
+    const next = new Date(first.getTime() + 30 * 60_000);
+    makeAppt({ status: 'inProgress', start: first, end: next, startedAt: first, durationMinutes: 30 });
+    const waiting = makeAppt({ status: 'confirmed', start: next, estimatedStart: next, notifiedStart: next, noShowHold: false });
+    const result = await markNoShowsOnce({ now: new Date(next.getTime() + 8 * 60_000), graceMinutes: 5 });
+    assert.equal(result.markedCount, 0);
+    assert.equal(waiting.status, 'confirmed');
   });
 
   it('جاب‌های پس‌زمینه: expireHoldsOnce، markNoShowsOnce و recalcOverrunsOnce به‌درستی اجرا می‌شوند', async () => {
