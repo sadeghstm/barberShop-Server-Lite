@@ -30,6 +30,7 @@ const {
 const { recalculateDayEstimates } = require('../helpers/estimates');
 const { AppError } = require('../helpers/AppError');
 const lockService = require('./lock');
+const { serializeAppointment, withBarberSchedule } = require('./appointmentMutation');
 const userService = require('./user');
 const visitService = require('./visit');
 const walletService = require('./wallet');
@@ -270,9 +271,6 @@ async function create({ customerId, barberId, serviceId, start, now = new Date()
 }
 
 async function pay(appointment, { outcome = 'success', method = PAYMENT_METHOD.GATEWAY, now = new Date() } = {}) {
-  if (config.isProd && method === PAYMENT_METHOD.GATEWAY) {
-    throw new AppError('درگاه پرداخت هنوز فعال نیست', { statusCode: 503, code: 'PAYMENT_GATEWAY_UNAVAILABLE' });
-  }
   if (!HOLD_STATUSES.includes(appointment.status)) {
     throw AppError.conflict('این نوبت در انتظار پرداخت نیست');
   }
@@ -512,6 +510,9 @@ async function reschedule(appointment, { start, serviceId, byCustomer, now = new
     throw AppError.conflict('فقط نوبت‌های رزروشده یا در انتظار پرداخت قابل ویرایش هستند');
   }
   const nowDate = new Date(now);
+  if (HOLD_STATUSES.includes(appointment.status) && appointment.heldUntil && new Date(appointment.heldUntil) <= nowDate) {
+    throw AppError.conflict('مهلت پرداخت نوبت به پایان رسیده است', undefined, 'HOLD_EXPIRED');
+  }
   if (byCustomer && appointment.start.getTime() <= nowDate.getTime()) {
     throw AppError.conflict('زمان این نوبت گذشته است و قابل جابه‌جایی نیست');
   }
@@ -554,9 +555,13 @@ async function reschedule(appointment, { start, serviceId, byCustomer, now = new
     throw err;
   }
 
-  const lockKey = `lock:barber:${appointment.barberId}:${nextDayKey}`;
-
-  return lockService.withLock(lockKey, async () => {
+  const days = [...new Set([prevDayKey, nextDayKey])].sort();
+  const withDays = (index, fn) => index === days.length ? fn() : lockService.withLock(
+    `lock:barber:${appointment.barberId}:${days[index]}`, () => withDays(index + 1, fn),
+  );
+  const withCustomer = (fn) => appointment.customerId
+    ? lockService.withLock(`lock:customer:${appointment.customerId}`, fn) : fn();
+  return withCustomer(() => withDays(0, async () => {
     const clash = await Appointment.exists({
       _id: { $ne: appointment._id },
       barberId: appointment.barberId,
@@ -600,7 +605,7 @@ async function reschedule(appointment, { start, serviceId, byCustomer, now = new
     }
 
     return saved;
-  });
+  }));
 }
 
 function assignQueueNumbers(appointments) {
@@ -745,13 +750,13 @@ module.exports = {
   isBlockingAppointment,
   getOrThrow,
   getAvailableSlots,
-  create,
-  pay,
-  releaseHold,
-  createWalkIn,
-  reschedule,
+  create: (input) => withBarberSchedule(input.barberId, () => create(input)),
+  pay: serializeAppointment(pay, { dayLock: true }),
+  releaseHold: serializeAppointment(releaseHold, { dayLock: true }),
+  createWalkIn: (input) => withBarberSchedule(input.barberId, () => createWalkIn(input)),
+  reschedule: (appointment, options) => withBarberSchedule(appointment.barberId, () => serializeAppointment(reschedule)(appointment, options)),
   listForCustomer,
   listForShop,
-  changeStatus,
-  cancel,
+  changeStatus: serializeAppointment(changeStatus, { dayLock: true }),
+  cancel: serializeAppointment(cancel, { dayLock: true }),
 };

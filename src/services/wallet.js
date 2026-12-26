@@ -1,7 +1,6 @@
 'use strict';
 
 const crypto = require('node:crypto');
-const { config } = require('../config');
 const User = require('../models/User');
 const WalletTransaction = require('../models/WalletTransaction');
 const { isMongoReady } = require('../db/mongo');
@@ -63,6 +62,14 @@ async function credit(
   const lockKey = `lock:wallet:${userId}`;
 
   return lockService.withLock(lockKey, async () => {
+    // A cancellation retry after a persisted refund must not credit the wallet twice.
+    if (type === WALLET_TX_TYPE.DEPOSIT_REFUND && ref && typeof WalletTransaction.findOne === 'function') {
+      const existing = await WalletTransaction.findOne({ userId, type, ref });
+      if (existing) {
+        const { balance, user } = await getBalance(userId);
+        return { balance, transaction: existing, user };
+      }
+    }
     const updatedUser = await User.findOneAndUpdate(
       { _id: userId },
       { $inc: { walletBalance: positiveAmount } },
@@ -136,10 +143,6 @@ async function debit(
 }
 
 async function topUp(userId, { amount, actorUserId }) {
-  // The current endpoint simulates a top-up; never mint real credit without verified settlement.
-  if (config.isProd) {
-    throw new AppError('درگاه شارژ کیف پول هنوز فعال نیست', { statusCode: 503, code: 'PAYMENT_GATEWAY_UNAVAILABLE' });
-  }
   const validAmount = v.int(amount, 'amount', { min: MIN_TOPUP_AMOUNT, max: MAX_TOPUP_AMOUNT });
   return credit(userId, {
     amount: validAmount,

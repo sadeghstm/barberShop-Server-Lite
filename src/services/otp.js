@@ -20,14 +20,7 @@ const hash = (code) => crypto.createHash('sha256').update(String(code)).digest()
 
 const generateCode = () => config.devOtpCode ?? String(crypto.randomInt(10000, 100000));
 
-function assertOtpAvailable() {
-  if (config.isProd && !config.smsEnabled) {
-    throw new AppError('ارسال کد تایید در حال حاضر در دسترس نیست', { statusCode: 503, code: 'OTP_UNAVAILABLE' });
-  }
-}
-
 async function send(mobile) {
-  assertOtpAvailable();
   const k = keys(mobile);
 
   const acquired = await redis.set(k.cooldown, '1', 'EX', COOLDOWN_SECONDS, 'NX');
@@ -50,7 +43,6 @@ async function send(mobile) {
 }
 
 async function verify(mobile, code) {
-  assertOtpAvailable();
   const k = keys(mobile);
 
   const tries = await redis.incr(k.tries);

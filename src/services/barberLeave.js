@@ -8,6 +8,7 @@ const { AppError } = require('../helpers/AppError');
 const v = require('../helpers/validate');
 const blockers = require('./blockers');
 const cancellationService = require('./cancellation');
+const { withBarberSchedule } = require('./appointmentMutation');
 
 function isBarberLeaveStoreReady() {
   if (isMongoReady()) return true;
@@ -99,6 +100,6 @@ module.exports = {
   listForBarber,
   listForBarberOnDate,
   getInBarberOrThrow,
-  create,
-  remove,
+  create: (actor, input, options) => withBarberSchedule(actor.barberId, () => create(actor, input, options)),
+  remove: (leave) => withBarberSchedule(leave.barberId, () => remove(leave)),
 };

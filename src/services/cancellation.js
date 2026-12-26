@@ -19,6 +19,7 @@ const { AppError } = require('../helpers/AppError');
 const { logger } = require('../helpers/logger');
 const v = require('../helpers/validate');
 const lockService = require('./lock');
+const { serializeAppointment } = require('./appointmentMutation');
 const visitService = require('./visit');
 const walletService = require('./wallet');
 const notificationService = require('./notification');
@@ -65,7 +66,7 @@ function evaluateCustomerCancel(appointment, now = new Date()) {
   const isFreeWindow = msUntilStart > freeCancelHours * 3600 * 1000;
   const depositAmount = appointment.depositAmount || 0;
   const hasPaidDeposit = appointment.paymentStatus === PAYMENT_STATUS.PAID && depositAmount > 0;
-  const willRefundDeposit = hasPaidDeposit && isFreeWindow;
+  const willRefundDeposit = allowed && hasPaidDeposit && isFreeWindow;
   const refundAmount = willRefundDeposit ? depositAmount : 0;
 
   return {
@@ -112,6 +113,7 @@ async function issueDepositRefund(appointment, { refundAmount, refundTo = REFUND
       amount: refundAmount,
       type: WALLET_TX_TYPE.DEPOSIT_REFUND,
       appointmentId: appointment._id,
+      ref: `REFUND-${appointment._id}`,
       description: reason ? `بازگشت بیعانه: ${reason}` : 'بازگشت بیعانه نوبت لغوشده',
     });
     return REFUND_DESTINATION.WALLET;
@@ -475,98 +477,19 @@ async function emergencyCancel(appointment, { actorRole, reason, refundTo = REFU
 
 async function bulkEmergencyCancel(appointments, { actorRole, reason, refundTo = REFUND_DESTINATION.WALLET, now = new Date() } = {}) {
   const cleanReason = v.string(reason, 'reason', { min: 5, max: 300 });
-  const by = isAdminActor(actorRole) ? CANCELLATION_BY.ADMIN : CANCELLATION_BY.SHOP_EMERGENCY;
-  const at = new Date(now);
-
   let cancelledCount = 0;
   let refundedCount = 0;
   let totalRefundAmount = 0;
-  const impacted = new Map();
+  const cancelOne = serializeAppointment(emergencyCancel);
 
-  for (const appt of appointments) {
-    if (!appt || !EMERGENCY_CANCELLABLE_STATUSES.has(appt.status)) continue;
-
-    const depositAmount = appt.depositAmount || 0;
-    const depositRefunded = appt.paymentStatus === PAYMENT_STATUS.PAID && depositAmount > 0;
-    const refundAmount = depositRefunded ? depositAmount : 0;
-
-    let refundDestination = REFUND_DESTINATION.NONE;
-    if (depositRefunded) {
-      appt.paymentStatus = PAYMENT_STATUS.REFUNDED;
-      refundDestination = await issueDepositRefund(appt, {
-        refundAmount,
-        refundTo,
-        reason: cleanReason,
-      });
-      refundedCount += 1;
-      totalRefundAmount += refundAmount;
-    }
-
-    appt.status = APPOINTMENT_STATUS.CANCELLED;
-    appt.noShowHold = false;
-    appt.heldUntil = null;
-    appt.cancellation = {
-      by,
-      reason: cleanReason,
-      at,
-      depositRefunded,
-      refundAmount,
-      refundDestination,
-    };
-
-    if (appt.cancelRequest?.status === CANCEL_REQUEST_STATUS.PENDING) {
-      appt.cancelRequest.status = CANCEL_REQUEST_STATUS.ACCEPTED;
-      appt.cancelRequest.respondedAt = at;
-    }
-
-    await persistAppointment(appt, {
-      status: appt.status,
-      noShowHold: appt.noShowHold,
-      heldUntil: appt.heldUntil,
-      paymentStatus: appt.paymentStatus,
-      cancelRequest: appt.cancelRequest,
-      cancellation: appt.cancellation,
-    });
-
+  for (const appointment of appointments) {
+    if (!appointment || !EMERGENCY_CANCELLABLE_STATUSES.has(appointment.status)) continue;
+    const result = await cancelOne(appointment, { actorRole, reason: cleanReason, refundTo, now });
     cancelledCount += 1;
-
-    const customerId = idOf(appt.customerId);
-    logger.warn(
-      {
-        appointmentId: appt._id,
-        customerId,
-        reason: cleanReason,
-      },
-      'emergency cancellation notification queued',
-    );
-    await notificationService.notifySafe(customerId, {
-      type: NOTIFICATION_TYPE.APPOINTMENT_EMERGENCY_CANCELLED,
-      title: 'لغو اضطراری نوبت',
-      message: depositRefunded
-        ? `نوبت شما به علت اضطراری لغو شد (${cleanReason}) و مبلغ ${refundAmount} تومان به کیف پول شما بازگشت داده شد.`
-        : `نوبت شما به علت اضطراری لغو شد (${cleanReason}).`,
-      appointmentId: appt._id,
-      shopId: idOf(appt.shopId),
-      meta: { reason: cleanReason, depositRefunded, refundAmount, refundDestination },
-      sendSms: true,
-    });
-
-    const barberId = idOf(appt.barberId);
-    const shopId = idOf(appt.shopId);
-    if (barberId && appt.start) {
-      const dayKey = dayKeyOfTehran(new Date(appt.start));
-      impacted.set(`${barberId}:${dayKey}`, { barberId, dayKey, shopId });
+    if (result.depositRefunded) {
+      refundedCount += 1;
+      totalRefundAmount += result.refundAmount;
     }
-  }
-
-  for (const item of impacted.values()) {
-    const lockKey = `lock:barber:${item.barberId}:${item.dayKey}`;
-    await lockService.withLock(lockKey, async () => {
-      await visitService.recalculateBarberDay(item.barberId, item.dayKey, {
-        now,
-        shopId: item.shopId,
-      });
-    });
   }
 
   return { cancelledCount, refundedCount, totalRefundAmount };
@@ -574,10 +497,10 @@ async function bulkEmergencyCancel(appointments, { actorRole, reason, refundTo =
 
 module.exports = {
   evaluateCustomerCancel,
-  cancelByCustomer,
-  requestCancelByShop,
-  withdrawCancelRequest,
-  respondCancelRequest,
-  emergencyCancel,
+  cancelByCustomer: serializeAppointment(cancelByCustomer),
+  requestCancelByShop: serializeAppointment(requestCancelByShop),
+  withdrawCancelRequest: serializeAppointment(withdrawCancelRequest),
+  respondCancelRequest: serializeAppointment(respondCancelRequest),
+  emergencyCancel: serializeAppointment(emergencyCancel),
   bulkEmergencyCancel,
 };

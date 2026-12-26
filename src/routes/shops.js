@@ -14,7 +14,7 @@ const barberLeaveController = require('../controllers/barberLeave');
 
 const adminOnly = [authenticate, requireRole(ROLES.ADMIN, ROLES.SUPER_ADMIN)];
 const ownerOrAdmin = [authenticate, requireRole(ROLES.SHOP_OWNER, ROLES.ADMIN, ROLES.SUPER_ADMIN), requireShopAccess()];
-const shopStaff = [authenticate, requireRole(ROLES.BARBER, ROLES.ADMIN, ROLES.SUPER_ADMIN), requireShopAccess()];
+const shopStaff = [authenticate, requireRole(ROLES.BARBER, ROLES.SHOP_OWNER, ROLES.ADMIN, ROLES.SUPER_ADMIN), requireShopAccess()];
 
 router.get('/', optionalAuthenticate, shopController.list);
 router.post('/', adminOnly, shopController.create);

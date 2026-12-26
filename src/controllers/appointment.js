@@ -505,6 +505,12 @@ exports.changeStatus = async (req, res) => {
   } else if (status === APPOINTMENT_STATUS.NO_SHOW) {
     await visitService.markNoShow(appointment);
   } else {
+    if (appointment.source !== APPOINTMENT_SOURCE.WALK_IN && appointment.customerId) {
+      throw AppError.conflict(
+        'آرایشگاه برای لغو عادی باید درخواست لغو بفرستد یا از لغو اضطراری استفاده کند',
+        undefined, 'USE_CANCEL_REQUEST',
+      );
+    }
     await appointmentService.changeStatus(appointment, status);
   }
 

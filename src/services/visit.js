@@ -20,6 +20,7 @@ const { AppError } = require('../helpers/AppError');
 const { logger } = require('../helpers/logger');
 const v = require('../helpers/validate');
 const lockService = require('./lock');
+const { serializeAppointment } = require('./appointmentMutation');
 const notificationService = require('./notification');
 
 function closingEndForDay(shop, dayKey) {
@@ -401,10 +402,12 @@ module.exports = {
   closingEndForDay,
   recalculateBarberDay,
   getBarberQueueStatus,
-  markArrived,
-  startVisit,
-  finishVisit,
-  toggleNoShowHold,
-  markNoShow,
-  revertNoShow,
+  markArrived: serializeAppointment(markArrived),
+  startVisit: (appointment, options) => lockService.withLock(
+    `lock:barber-active:${appointment.barberId}`, () => serializeAppointment(startVisit)(appointment, options),
+  ),
+  finishVisit: serializeAppointment(finishVisit),
+  toggleNoShowHold: serializeAppointment(toggleNoShowHold),
+  markNoShow: serializeAppointment(markNoShow),
+  revertNoShow: serializeAppointment(revertNoShow),
 };
